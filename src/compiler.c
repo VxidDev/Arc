@@ -226,6 +226,7 @@ Chunk *initChunk(void) {
   chunk->sourcetext = NULL;
 
   chunk->maxLocals = 0;
+  chunk->maxStack = 0;
 
   return chunk;
 }
@@ -393,6 +394,272 @@ static void emitLoop(Compiler *c, int loopStart) {
 
   c->chunk->code[jumpBytesPos] = (offset >> 8) & 0xFF;
   c->chunk->code[jumpBytesPos + 1] = offset & 0xFF;
+}
+
+static inline int readChunkShort(const uint8_t *code, size_t offset) {
+  return (int16_t)(((uint16_t)code[offset] << 8) | code[offset + 1]);
+}
+
+static void enqueueChunkDepth(size_t pc, int depthValue, int *depth, int *queue,
+                              uint8_t *queued, size_t n, size_t head,
+                              size_t *queuedCount) {
+  if (depthValue <= depth[pc]) return;
+
+  depth[pc] = depthValue;
+
+  if (!queued[pc]) {
+    queue[(head + *queuedCount) % n] = (int)pc;
+    (*queuedCount)++;
+    queued[pc] = 1;
+  }
+}
+
+/*
+ * Compute the maximum operand stack depth of a chunk before execution.
+ * The VM checks this once on chunk/frame entry instead of on every
+ * dispatched instruction. Invalid or unanalyzable chunks fail closed.
+ */
+static void computeChunkMaxStack(Chunk *chunk) {
+  if (!chunk) return;
+
+  chunk->maxStack = 0;
+
+  size_t n = chunk->count;
+  if (n == 0) return;
+
+  int *depth = malloc(n * sizeof(int));
+  int *queue = malloc(n * sizeof(int));
+  uint8_t *queued = calloc(n, sizeof(uint8_t));
+
+  if (!depth || !queue || !queued) {
+    free(depth);
+    free(queue);
+    free(queued);
+    chunk->maxStack = INT_MAX;
+    return;
+  }
+
+  for (size_t i = 0; i < n; i++)
+    depth[i] = -1;
+
+  size_t head = 0;
+  size_t queuedCount = 0;
+
+  depth[0] = 0;
+  queue[queuedCount++] = 0;
+  queued[0] = 1;
+
+  int maxStack = 0;
+  bool valid = true;
+
+  while (queuedCount > 0 && valid) {
+    size_t pc = (size_t)queue[head];
+    head = (head + 1) % n;
+    queuedCount--;
+    queued[pc] = 0;
+
+    int d = depth[pc];
+    if (d > maxStack) maxStack = d;
+
+    uint8_t op = chunk->code[pc];
+    size_t operand = pc + 1;
+    size_t next = operand;
+    bool hasFall = false;
+    bool hasJump = false;
+    int delta = 0;
+    int jumpDelta = 0;
+    size_t target = 0;
+
+    switch (op) {
+      case OP_LOAD_CONST:
+      case OP_LOAD_VAR:
+      case OP_IMPORT:
+        next += 3;
+        delta = 1;
+        hasFall = true;
+        break;
+
+      case OP_LOAD_LOCAL:
+        next += 1;
+        delta = 1;
+        hasFall = true;
+        break;
+
+      case OP_STORE_VAR:
+        next += 3;
+        hasFall = true;
+        break;
+
+      case OP_STORE_LOCAL:
+        next += 1;
+        hasFall = true;
+        break;
+
+      case OP_ADD:
+      case OP_SUB:
+      case OP_MUL:
+      case OP_DIV:
+      case OP_POW:
+      case OP_EQ:
+      case OP_NE:
+      case OP_LT:
+      case OP_GT:
+      case OP_LTE:
+      case OP_GTE:
+      case OP_AND:
+      case OP_OR:
+      case OP_INDEX_GET:
+        delta = -1;
+        hasFall = true;
+        break;
+
+      case OP_INDEX_SET:
+        delta = -2;
+        hasFall = true;
+        break;
+
+      case OP_NEG:
+      case OP_NOT:
+      case OP_TRY_POP:
+        hasFall = true;
+        break;
+
+      case OP_PROPERTY_ACCESS:
+        next += 3;
+        hasFall = true;
+        break;
+
+      case OP_POP:
+        delta = -1;
+        hasFall = true;
+        break;
+
+      case OP_JUMP: {
+        if (operand + 2 > n) { valid = false; break; }
+        next += 2;
+        int64_t tgt = (int64_t)next + readChunkShort(chunk->code, operand);
+        if (tgt < 0 || (size_t)tgt > n) { valid = false; break; }
+        target = (size_t)tgt;
+        hasJump = true;
+        break;
+      }
+
+      case OP_JUMP_IF_FALSE: {
+        if (operand + 2 > n) { valid = false; break; }
+        next += 2;
+        int64_t tgt = (int64_t)next + readChunkShort(chunk->code, operand);
+        if (tgt < 0 || (size_t)tgt > n) { valid = false; break; }
+        target = (size_t)tgt;
+        delta = -1;
+        jumpDelta = -1;
+        hasFall = true;
+        hasJump = true;
+        break;
+      }
+
+      case OP_FOR_ITER: {
+        if (operand + 2 > n) { valid = false; break; }
+        next += 2;
+        int64_t tgt = (int64_t)next + readChunkShort(chunk->code, operand);
+        if (tgt < 0 || (size_t)tgt > n) { valid = false; break; }
+        target = (size_t)tgt;
+        delta = 1;
+        jumpDelta = -3;
+        hasFall = true;
+        hasJump = true;
+        break;
+      }
+
+      case OP_CALL:
+        if (operand + 1 > n) { valid = false; break; }
+        next += 1;
+        delta = -(int)chunk->code[operand];
+        hasFall = true;
+        break;
+
+      case OP_BUILD_LIST: {
+        if (operand + 3 > n) { valid = false; break; }
+        uint32_t count = ((uint32_t)chunk->code[operand] << 16) |
+                         ((uint32_t)chunk->code[operand + 1] << 8) |
+                         (uint32_t)chunk->code[operand + 2];
+        next += 3;
+        delta = 1 - (int)count;
+        hasFall = true;
+        break;
+      }
+
+      case OP_FOR_PREP:
+        delta = 2;
+        hasFall = true;
+        break;
+
+      case OP_TRY_PUSH: {
+        if (operand + 2 > n) { valid = false; break; }
+        next += 2;
+        int64_t tgt = (int64_t)next + readChunkShort(chunk->code, operand);
+        if (tgt < 0 || (size_t)tgt > n) { valid = false; break; }
+        target = (size_t)tgt;
+        jumpDelta = 1;
+        hasFall = true;
+        hasJump = true;
+        break;
+      }
+
+      case OP_PROPERTY_SET:
+        next += 3;
+        delta = -1;
+        hasFall = true;
+        break;
+
+      case OP_DECLARE_VAR:
+        next += 7;
+        hasFall = true;
+        break;
+
+      case OP_RETURN:
+      case OP_BREAK:
+      case OP_CONTINUE:
+      case OP_HALT:
+        break;
+
+      default:
+        valid = false;
+        break;
+    }
+
+    if (!valid) break;
+
+    if (hasFall) {
+      if (next > n) { valid = false; break; }
+      int nd = d + delta;
+      if (nd < 0) { valid = false; break; }
+
+      if (next < n) {
+        enqueueChunkDepth(next, nd, depth, queue, queued, n, head, &queuedCount);
+      } else if (nd > maxStack) {
+        maxStack = nd;
+      }
+    }
+
+    if (hasJump) {
+      int nd = d + jumpDelta;
+      if (nd < 0) { valid = false; break; }
+
+      if (target < n) {
+        enqueueChunkDepth(target, nd, depth, queue, queued, n, head, &queuedCount);
+      } else if (target == n) {
+        if (nd > maxStack) maxStack = nd;
+      } else {
+        valid = false;
+      }
+    }
+  }
+
+  free(depth);
+  free(queue);
+  free(queued);
+
+  chunk->maxStack = valid ? maxStack : INT_MAX;
 }
 
 static inline uint32_t hashNumKey(bool isFloat, int64_t i, double f) {
@@ -881,6 +1148,7 @@ static void compileFunction(ASTNode *node, Compiler *c) {
 
   func->chunk = fc.chunk;
   func->chunk->maxLocals = fc.maxLocalCount;
+  computeChunkMaxStack(func->chunk);
   func->maxLocals = fc.maxLocalCount;
 
   if (_DEBUG) disassembleChunk(func->chunk, func->name);
@@ -1144,6 +1412,7 @@ static void compileClass(ASTNode *node, Compiler *c) {
   emitByte(&cc, OP_HALT);
 
   class->chunk = cc.chunk;
+  computeChunkMaxStack(class->chunk);
   class->maxLocals = cc.maxLocalCount;
 
   setPosFromNode(c, node);
@@ -1276,6 +1545,8 @@ Chunk *compileAST(ASTNode *ast, Error **err, char *filename, char *sourcetext) {
     freeChunk(c.chunk);
     return NULL;
   }
+
+  computeChunkMaxStack(c.chunk);
 
   return c.chunk;
 }

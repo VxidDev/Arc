@@ -69,6 +69,7 @@ typedef struct Chunk {
   char* sourcetext;
 
   int maxLocals;
+  int maxStack;
   bool freed;
 } Chunk;
 

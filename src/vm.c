@@ -164,6 +164,10 @@ static inline void freeArgs(Value *args, int count) {
     freeValue(args[i]);
 }
 
+static inline bool vmStackWouldOverflow(VM *vm, Value *sp, int required) {
+  return (size_t)(sp - vm->stack) + (size_t)required > (size_t)VM_STACK_MAX;
+}
+
 static inline Value objectToValue(Object *o) {
   if (UNLIKELY(!o)) return VAL_INT(0);
 
@@ -374,6 +378,12 @@ static Value doArith(VM *vm, CallFrame* frame, OpCode op, Value a, Value b, uint
 Object *vmRun(VM *vm) {
   OpCode op;
   LOAD_STATE();
+
+  if (UNLIKELY(vmStackWouldOverflow(vm, sp, frame->chunk->maxStack))) {
+    VM_ERR(initRuntimeError, "VM stack overflow.");
+    SAVE_STATE();
+    return NULL;
+  }
 
   static const void *dispatch[] = {
     [OP_LOAD_CONST] = &&OP_LOAD_CONST,
@@ -1050,6 +1060,13 @@ Object *vmRun(VM *vm) {
           freeValue(calleeVal);
           HANDLE_ERROR();
         }
+
+        if (UNLIKELY(vmStackWouldOverflow(vm, sp, func->chunk->maxStack))) {
+          VM_ERR(initRuntimeError, "VM stack overflow.");
+          freeArgs(args, argCount);
+          freeValue(calleeVal);
+          HANDLE_ERROR();
+        }
         
         CallFrame* newFrame = &vm->frames[vm->frameTop];
 
@@ -1176,6 +1193,12 @@ Object *vmRun(VM *vm) {
           freeValue(calleeVal);
           HANDLE_ERROR();
         }
+
+        if (UNLIKELY(vmStackWouldOverflow(vm, sp, class->chunk->maxStack))) {
+          VM_ERR(initRuntimeError, "VM stack overflow.");
+          freeValue(calleeVal);
+          HANDLE_ERROR();
+        }
         
         if (UNLIKELY(vm->frameTop >= VM_CALL_STACK_MAX)) {
           VM_ERR(initRuntimeError, "Call stack overflow.");
@@ -1298,6 +1321,12 @@ Object *vmRun(VM *vm) {
       Chunk *chunk = compileAST(ast, vm->err, name, fileContent);
 
       if (UNLIKELY(!chunk)) { 
+        HANDLE_ERROR();
+      }
+
+      if (UNLIKELY(vmStackWouldOverflow(vm, sp, chunk->maxStack))) {
+        VM_ERR(initRuntimeError, "VM stack overflow.");
+        freeChunk(chunk);
         HANDLE_ERROR();
       }
 
