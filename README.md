@@ -14,7 +14,7 @@ If you are new, read the docs in this order:
 6. [Object System](docs/object_system.md) - how values live in memory
 7. [FFI](docs/ffi.md) - how to call C libraries
 
-Standard library: [I/O](docs/stdlib/io.md) | [Types](docs/stdlib/typing.md) | [String](docs/stdlib/string.md) | [List](docs/stdlib/list.md) | [Sys/Time](docs/stdlib/sys.md) | [Math](docs/stdlib/math.md) | [Assert](docs/stdlib/assert.md) | [JSON](docs/stdlib/json.md) | [Net](docs/stdlib/net.md) | [Mixer](docs/stdlib/mixer.md) | [UI](docs/stdlib/ui.md)
+Standard library: [I/O](docs/stdlib/io.md) | [Types](docs/stdlib/typing.md) | [Properties](docs/stdlib/properties.md) | [String](docs/stdlib/string.md) | [List](docs/stdlib/list.md) | [Sys/Time](docs/stdlib/sys.md) | [Math](docs/stdlib/math.md) | [Assert](docs/stdlib/assert.md) | [JSON](docs/stdlib/json.md) | [Net](docs/stdlib/net.md) | [Mixer](docs/stdlib/mixer.md) | [UI](docs/stdlib/ui.md)
 
 ## What Arc Gives You
 
@@ -24,11 +24,11 @@ Standard library: [I/O](docs/stdlib/io.md) | [Types](docs/stdlib/typing.md) | [S
 
 **Functions and classes.** `FN` gives you first class functions with their own locals. `CLASS` gives you simple objects with dynamic fields. Methods take `self` explicitly, so there is no hidden binding.
 
-**Memory that stays out of your way.** The front end uses arenas for parsing and compiling, the runtime uses pools for numbers, strings, functions, and instances. You can run normally, or pass `--cleanup` to free everything on exit for leak checking.
+**Memory that stays out of your way.** The front end uses arenas for parsing and compiling, the runtime uses pools for numbers, strings, functions, and instances. Strings are reference counted with copy-on-write value semantics, and string buffers can be finalized into normal strings. You can run normally, or pass `--cleanup` to free everything on exit for leak checking.
 
 **FFI.** Load a shared library with `dl_open`, look up a symbol with `dl_sym`, call it like a normal function. Works for `.so` on Linux, `.dylib` on macOS, `.dll` on Windows.
 
-**Standard library.** File and stream I/O, strings and lists, math, time, sys, JSON in pure Arc and in fast C, plus optional `net`, `mixer`, `ui`, and `image` when you build the clibs.
+**Standard library.** File and stream I/O, copy-on-write strings and mutable string buffers, lists, type and property helpers, math, time, sys, JSON in pure Arc and in fast C, plus optional `net`, `mixer`, `ui`, and `image` when you build the clibs.
 
 **Helpful diagnostics.** Errors show file, line, column, the source line, and a caret that points at the problem. The compiler also warns. For example it will warn if you write `BREAK` outside a loop or `RETURN` outside a function, and it will point at the exact spot. Warnings are yellow, they do not stop compilation, and they go to stdout with file and line info.
 
@@ -124,8 +124,8 @@ More examples live in `examples/`:
 
 1. **Lexer** turns text into tokens. Keywords are compared case insensitively with a fast SWAR style check.
 2. **Parser** is a recursive descent parser that builds an AST. It tracks `Position` for every node.
-3. **Compiler** walks the AST and emits bytecode into a `Chunk`. It interns strings, dedups numbers, resolves locals, and patches jumps. Locals live in `Compiler.locals` up to `MAX_LOCALS 256`.
-4. **VM** in `src/vm.c` executes the `Chunk` with a value stack (`VM_STACK_MAX 4096`), call frames (`VM_CALL_STACK_MAX 8192`), locals (`VM_LOCALS_MAX 65536`), and a try stack. Numbers are kept as `VAL_INT` or `VAL_FLOAT` directly on the stack, no boxing, so `int64_t` stays intact.
+3. **Compiler** walks the AST and emits bytecode into a `Chunk`. It interns strings, dedups numbers, resolves locals, and patches jumps, rejecting offsets that do not fit in 16 bits. Locals live in `Compiler.locals` up to `MAX_LOCALS 256`; exceeding the local, parameter, or argument limits is a compile error.
+4. **VM** in `src/vm.c` executes the `Chunk` with a value stack (`VM_STACK_MAX 4096`), call frames (`VM_CALL_STACK_MAX 8192`), locals (`VM_LOCALS_MAX 65536`), and a try stack (`VM_TRY_STACK_MAX 256`). The compiler computes each chunk's maximum operand stack depth, and the VM checks it on chunk/frame entry alongside call/local/try stack limits, raising runtime errors instead of overrunning them. Numbers are kept as `VAL_INT` or `VAL_FLOAT` directly on the stack, no boxing, so `int64_t` stays intact.
 
 Values are defined in `include/value.h`:
 

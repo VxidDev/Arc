@@ -20,7 +20,7 @@ typedef struct {
 * `VAL_OBJ` holds a pointer to a heap `Object`.
 * `VAL_NULL` and `VAL_UNDEF` are singletons. `VAL_UNDEF` means a local was created but not yet assigned and will raise `NameError: Variable used before assignment` if you read it.
 
-Helpers: `VAL_INT(n)`, `VAL_FLOAT(n)`, `VAL_OBJ(o)`, `VAL_NULL()`, `VAL_UNDEF()`, plus `IS_INT(v)`, `IS_FLOAT(v)`, `IS_OBJ(v)`, `IS_NULL(v)`, `AS_INT(v)`, `AS_FLOAT(v)`, `AS_OBJ(v)`. `freeValue` and `copyValue` respect `isStatic` and `refCount`.
+Helpers: `VAL_INT(n)`, `VAL_FLOAT(n)`, `VAL_OBJ(o)`, `VAL_NULL()`, `VAL_UNDEF()`, plus `IS_INT(v)`, `IS_FLOAT(v)`, `IS_OBJ(v)`, `IS_NULL(v)`, `AS_INT(v)`, `AS_FLOAT(v)`, `AS_OBJ(v)`. `freeValue` and `copyValue` respect `isStatic` and `refCount`; a static object is returned unchanged without touching its reference count.
 
 ## Object - The Heap Header
 
@@ -32,17 +32,17 @@ typedef struct Object { ObjType type; int refCount; bool isStatic; } Object;
 
 `ObjType` includes `OBJ_NUMBER_INT`, `OBJ_NUMBER_FLOAT`, `OBJ_STRING`, `OBJ_LIST`, `OBJ_FUNCTION`, `OBJ_NATIVE_FUNCTION`, `OBJ_CLASS`, `OBJ_INSTANCE`, `OBJ_FILE`, `OBJ_ERROR`, `OBJ_RETURN`, `OBJ_BREAK`, `OBJ_CONTINUE`, `OBJ_MODULE`, `OBJ_NULL`.
 
-`isStatic` means the VM will not free it in `freeObject`. Constants in a `Chunk` are marked `isStatic = true`.
+`isStatic` means the VM will not free it in `freeObject`, and `copyValue` returns it without changing `refCount`. Constants in a `Chunk` (including interned string literals and cached one-byte strings) are marked `isStatic = true`.
 
 ## What Each Object Looks Like
 
 **Number** `src/objects/number.c` - `Number { Object base; union {i64,f} }`. Created by `initInt` and `initFloat` from `numberPool`. `copyNumber` dupes it.
 
-**String** `src/objects/string.c` - `String { Object base; char *value; u64 len, capacity; long hash; bool isBuffer, ownsValue; }`. `initString` mallocs `len+1` and copies, `noCopyInitString` takes ownership, `initStringConst` points at an interned `internIdentifier` string with `ownsValue=false, isStatic=true`. `addString` grows `dest` if `capacity` allows else allocs a new `String` with `newCap = total*2`. `mulString` repeats with `SIZE_MAX/len` guard. Identifiers are interned in a global `IdentifierTable` with `IdentEntry {char *name; size_t len}` so `strlen` is not called on every probe.
+**String** `src/objects/string.c` - `String { Object base; char *value; u64 len, capacity; long hash; bool isBuffer, ownsValue, finished; }`. `initString` mallocs `len+1` and copies, `noCopyInitString` takes ownership of an existing buffer, and `initStringConst` wraps interned storage as a static string (`ownsValue=false, isStatic=true`). `initStringBuffer` creates a mutable buffer (`isBuffer=true`, default capacity 16), and `getCharString` returns one of 256 cached static one-byte strings. Strings are reference counted and copy-on-write: `copyObject` bumps `refCount`, `copyString` makes a fresh value copy, and mutation clones static or shared strings before changing them so aliases keep their previous value. `addString` appends in place only when the destination is unique and `total <= capacity`; otherwise it allocates a new string (`newCap = total*2`, or `total+1` near overflow). `mulString` repeats with a `SIZE_MAX` overflow guard. `append_char` validates the one-character argument, grows capacity safely, and rejects finished buffers. `string_finish` detaches a buffer's storage into a new normal string and marks the original buffer `finished` with empty storage, so it can no longer be appended to or finished again. Identifiers are interned in a global `IdentifierTable` (`char **entries` in `objectArena`, with hash and linear probing) so `strlen` is not called on every probe.
 
 **List** `src/objects/list.c` - `List { Object base; Object **objects; u64 size, capacity; }`. `initList` takes an `items` array, `copyList` bumps `refCount`. Lists are reference counted, not deep copied.
 
-**Function** `src/objects/function.c` - `Function { Object base; char *name; char **params; size_t paramCount; ASTNode *body; Chunk *chunk; int maxLocals; }`. `initFunction` dups `name` and `params` with `stringDup` on `stringArena`. `copyFunction` shares `body` but not `chunk` to avoid double `freeChunk`.
+**Function** `src/objects/function.c` - `Function { Object base; char *name; char **params; size_t paramCount; ASTNode *body; Chunk *chunk; int maxLocals; }`. `initFunction` dups `name` and `params` with `stringDup` on `stringArena`. Functions are reference counted: `copyObject` shares a function by bumping `refCount`, and `freeObject` frees its compiled `Chunk` only when the last reference is dropped.
 
 **NativeFunction** - `NativeFunction { Object base; char *name; NativeFunc function; bool isVariadic; size_t requiredArgCount; }`. Created by `initNativeFunction` and registered in `registerBuiltins`.
 
@@ -54,11 +54,10 @@ typedef struct Object { ObjType type; int refCount; bool isStatic; } Object;
 
 **Arenas** `src/memarena.c` - `parseArena`, `stringArena`, `objectArena`, `symbolPtrArena`, `poolArena`. `arenaAlloc` bumps `block->size` aligned to 8, `arenaRealloc` tries to grow in place at the tip else copies, `arenaReset` frees all blocks and clears `head` and `current`.
 
-**Pools** `src/mempool.c` - `numberPool`, `stringPool`, `nativeFuncPool`, `functionPool`, `instancePool`, `symbolPool`, `symbolTablePool`. Each has a slab `POOL_SIZE 1024` plus `malloc` fallback, `poolAlloc` pops `slots[top-1]`, `poolFree` pushes or `free`s if not in slab. `initPool` checks `objSize > SIZE_MAX/POOL_SIZE` and `cap*2` overflow.
+**Pools** `src/mempool.c` - `numberPool`, `stringPool`, `nativeFuncPool`, `functionPool`, `instancePool`, `symbolPool`, `symbolTablePool`. Each has a zeroed slab of `POOL_SIZE 1024` objects plus a zero-initialized `calloc` fallback for overflow allocations. `poolAlloc` pops `slots[top-1]`, `poolFree` returns an object to the slot list or `free`s it if it is not in the slab. `initPool` checks `objSize > SIZE_MAX/POOL_SIZE`, and slot growth checks `cap*2` overflow.
 
-**Copy and free:** `copyObject` returns `isStatic` directly, otherwise `copyNumber`/`copyString` or `refCount++` for `LIST`/`INSTANCE`. `freeObject` switches on `type`: `NUMBER` and `STRING` go to pools (string checks `ownsValue`), `FUNCTION` frees its `Chunk`, `LIST` decrements `refCount` and frees elements that are not `isStatic` (strings check `ownsValue`), `INSTANCE` decrements and `freeTable`s `fields`. `forceFreeObject` is for shutdown and frees without the `isStatic` early exit.
+**Copy and free:** `copyObject` returns `isStatic` objects directly. Otherwise it copies numbers, calls `copyFile` for files, and bumps `refCount` for strings, functions, lists, and instances. `freeObject` returns early for `NULL` or `isStatic` objects. `NUMBER` objects go back to `numberPool`; `STRING` and `FUNCTION` decrement `refCount` and release `value` (when `ownsValue`) or the compiled `Chunk` on the last reference; `LIST` decrements `refCount` and, at zero, frees all non-static elements with `freeObject` (using the number pool fast path); `INSTANCE` decrements and calls `freeTable` on its fields at zero; `FILE`, errors, modules, and control objects are freed directly. `forceFreeObject` is a shutdown helper that handles containers and remaining objects.
 
-**Chunks:** `Chunk` constants are `isStatic` while the chunk lives. `freeChunk` iterates `constants` and `poolFree`s strings or calls `freeObject` for others, then marks `freed`.
+**Chunks:** Every object added with `chunkAddConst` is marked `isStatic = true`; string literals are interned once and wrapped by `initStringConst`. `freeChunk` iterates `constants`, skips static objects, frees any non-static string storage or object defensively, resets `count`/`constCount`, and uses the `freed` flag to avoid double frees.
 
 If you run with `-C`, `src/repl/main.c:61` `arcExit` will `freeTable(variables)`, `freeObject` the `argVect`, `freeMemPools`, and `freeArenas`.
-

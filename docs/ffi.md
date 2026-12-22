@@ -54,7 +54,7 @@ Use helpers from `include/object.h` and `include/builtIns/*.h`:
 * `initProgramError`, `freeObject`, `copyObject`
 * `typeofobj(arg0)` for a readable type name
 
-The VM will box `Value` args to `Object**` for you (small buf `16` or `malloc` for more) and unbox the result with `objectToValue`. If you return `OBJ_ERROR`, the VM turns it into a catchable `RuntimeError`.
+The VM will box `Value` args to `Object**` for you (small buf `16` or `malloc` for more) and unbox the result with `objectToValue`. If you return `OBJ_ERROR`, the VM turns it into a catchable `RuntimeError`. The boxed argument references are owned by the VM during the call; after return, it frees all of them except one when the result is an argument returned unchanged.
 
 ## Builtins You Get
 
@@ -73,7 +73,7 @@ The VM will box `Value` args to `Object**` for you (small buf `16` or `malloc` f
 ### `dl_close(handle)`
 * Closes the handle, returns `1` or `ProgramError`.
 
-All three are variadic-checked at call time in `src/vm.c:1002` `OP_CALL` for `OBJ_NATIVE_FUNCTION`.
+All three are variadic-checked at call time in `src/vm.c` `OP_CALL` for `OBJ_NATIVE_FUNCTION`.
 
 ## A Minimal Example
 
@@ -106,7 +106,7 @@ dl_close(lib)
 ## Tips
 
 * Use `stdlib_path()` from `__lib_tools` to find `libarc*.so` after `make install` - it points at `$PREFIX/share/arc/lib`.
-* Keep `isStatic` in mind. If you return a `String` you created with `initString`, it is heap owned and the VM will free it. If you return a constant interned string, mark `isStatic` so it is not freed twice.
+* Keep ownership in mind. The VM owns the boxed argument references and takes ownership of the returned object. If you return a newly allocated object (for example from `initString`), the VM frees all argument references and keeps the result. If you return one of the argument pointers unchanged, the VM transfers that one argument reference to the result and frees the rest. To return a borrowed non-static object that is not one of the arguments, take a reference with `copyObject` first. Constant interned strings and other static objects must stay marked `isStatic` so they are never freed.
 * For long running native code that may call back into Arc, be careful with `SAVE_STATE` and `REFRESH_FRAME` around the call - the VM does this for you in `OP_CALL`.
 * On Windows the search path is different. The example in `tests/test_clib_net.arc` shows the three `if get_os()` branches you can copy.
 

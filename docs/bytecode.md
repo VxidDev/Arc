@@ -1,6 +1,6 @@
 # Bytecode Reference - What the VM Runs
 
-Bytecode is defined in `include/compiler.h` as `OpCode` and implemented in `src/vm.c` as a computed goto table. A `Chunk` holds `code` bytes, a `constants` pool, and a `positions` map for errors. Operands that refer to constants use a 24 bit index `(b1<<16)|(b2<<8)|b3`, jumps use a 16 bit signed offset.
+Bytecode is defined in `include/compiler.h` as `OpCode` and implemented in `src/vm.c` as a computed goto table. A `Chunk` holds `code` bytes, a `constants` pool, a `positions` map for errors, and compiler-computed `maxLocals`/`maxStack`. Operands that refer to constants use a 24 bit index `(b1<<16)|(b2<<8)|b3`, jumps use a 16 bit signed offset. Before executing a chunk, the VM checks that the remaining operand stack can hold its `maxStack` and raises `RuntimeError: VM stack overflow.` otherwise; opcodes may therefore `PUSH` without an individual bounds check.
 
 ## How to Read This
 
@@ -27,8 +27,8 @@ Bytecode is defined in `include/compiler.h` as `OpCode` and implemented in `src/
 
 **`OP_DECLARE_VAR`**
 * Stack: `..., value -> ..., value` (peeks)
-* Operands: 24b name index + 1B flags (`0x1 mutable`, `0x2 ref`)
-* Does: `declareTable(vars,name,peek,isMutable,isReference)` or `setTableLocal` for instances.
+* Operands: 24b name index + 1B flags (`0x1 mutable`, `0x2 ref`, `0x4 type annotation present`) + 24b type annotation name index (`0xFFFFFF` if absent)
+* Does: `declareTable(vars,name,peek,isMutable,isReference)` or `setTableLocal` for instances. Type annotations are parsed and stored as constants but currently ignored at runtime.
 
 **`OP_LOAD_LOCAL`**
 * Stack: `... -> ..., value`
@@ -50,7 +50,7 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 
 **`OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_POW`**
 * Stack: `..., a, b -> ..., result`
-* Does: `a + b` etc. `OP_DIV` checks `b==0` and raises `ValueError: Division by zero`. `OP_POW` uses `pow(double,double)`. String `+` concatenates via `addString`, string `* int` repeats via `mulString` with `SIZE_MAX/len` guard.
+* Does: `a + b` etc. `OP_DIV` checks `b==0` and raises `ValueError: Division by zero`. `OP_POW` uses `pow(double,double)`. String `+` concatenates via `addString`; string `* int` repeats via `mulString`. Both guard length arithmetic and raise `ValueError` (`String concatenation produced a string that is too large.` / `String repetition produced a string that is too large.`) on overflow or allocation failure.
 
 **`OP_EQ, OP_NE, OP_LT, OP_GT, OP_LTE, OP_GTE`**
 * Stack: `..., a, b -> ..., 0 or 1`
@@ -86,11 +86,11 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 **`OP_FOR_ITER`**
 * Stack: `..., iterable, length, index -> ..., iterable, length, index, item` or `...,  (cleaned)`
 * Operands: 16b exit offset
-* Does: if `index < length` pushes `item` (`list->objects[index]` or `initString` of one char) and bumps `index`, else pops `index,length,iterable` (freeing iterable) and jumps.
+* Does: if `index < length` pushes `item` (`list->objects[index]`, with numbers unboxed, or a cached static one-byte string from `getCharString` for strings) and bumps `index`, else pops `index,length,iterable` (freeing iterable) and jumps.
 
 **`OP_TRY_PUSH`**
 * Operands: 16b offset to catch
-* Does: pushes `TryFrame{ip+offset, frameTop, stackTop}` onto `tryStack` if not full.
+* Does: pushes `TryFrame{ip+offset, frameTop, stackTop}` onto `tryStack` (max `VM_TRY_STACK_MAX` 256). If the try stack is full, raises `RuntimeError: Try stack overflow.`.
 
 **`OP_TRY_POP`**
 * Does: pops `tryStack` if any.
@@ -103,7 +103,7 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 **`OP_CALL`**
 * Stack: `..., callee, arg1..argN -> ..., result`
 * Operands: 8b `N`
-* Does: pops `callee`. If `OBJ_FUNCTION` checks `N==paramCount`, lazy compiles `func->body` if `chunk==NULL`, checks `frameTop` and `localsTop`, saves state, builds a new `CallFrame` with `variables` or `instance->fields`, copies args, zeroes remaining locals to `VAL_UNDEF`, bumps `frameTop`/`localsTop`, and dispatches. If `OBJ_NATIVE_FUNCTION` checks `isVariadic` vs `requiredArgCount`, boxes `Value` args to `Object**`, calls `nf->function`, unboxes, handles `OBJ_ERROR`. If `OBJ_CLASS` creates an `Instance` via `initInstance` and runs its chunk.
+* Does: pops `callee`. If `OBJ_FUNCTION` checks `N==paramCount`, lazy compiles `func->body` if `chunk==NULL`, checks `frameTop`, `localsTop`, and operand stack headroom, saves state, builds a new `CallFrame` with `variables` or `instance->fields`, copies args, zeroes remaining locals to `VAL_UNDEF`, bumps `frameTop`/`localsTop`, and dispatches. If `OBJ_NATIVE_FUNCTION` checks `isVariadic` vs `requiredArgCount`, boxes `Value` args to `Object**` (small buffer `16` or `malloc`), calls `nf->function`, frees all boxed argument references except one when the result is an argument returned unchanged (identity return), and handles `OBJ_ERROR`. If `OBJ_CLASS` frees the arguments, creates an `Instance` via `initInstance`, checks operand stack headroom, `frameTop`, and `localsTop`, and runs its chunk.
 
 **`OP_RETURN`**
 * Stack: `..., result -> ...` (to caller)
@@ -124,21 +124,21 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 **`OP_BUILD_LIST`**
 * Stack: `..., v1..vN -> ..., list`
 * Operands: 24b `N`
-* Does: checks `N <= VM_STACK_MAX` and `sp-N >= stack`, allocates `items` (`smallBuf[64]` or `malloc`), `valueToObject`s each `PEEK`, pops `N`, `initList`s, pushes `list`.
+* Does: allocates an item array (`smallBuf[64]` or `malloc`), `valueToObject`s each `PEEK`, pops `N`, and `initList`s. Allocation failures clean up partial items and raise `RuntimeError: Out of memory.`. The compiler rejects list literals larger than the 24-bit count field.
 
 **`OP_INDEX_GET`**
 * Stack: `..., target, index -> ..., value`
-* Does: expects `index` is `VAL_INT`, target is `String` or `List`. For string pushes `initString` of one char, for list pushes `copyValue` of `objects[i]`. Out of range raises `IndexError`.
+* Does: expects `index` is `VAL_INT` (otherwise `IndexError`) and target is `String` or `List` (otherwise `TypeError`). For a string pushes a cached static one-char string from `getCharString`; for a list pushes unboxed number values or `copyValue` of `objects[i]`. Out of range raises `IndexError`.
 
 **`OP_INDEX_SET`**
-* Stack: `..., target, index, value -> ..., 1`
-* Does: for `List` it `freeObject`s old `objects[i]` and stores `valueToObject(value)`. For `String` it expects `value` is a one-char string and `i` in range, then `str->value[i]=char`. Pushes `1`.
+* Stack: `..., target, index, value -> ..., target`
+* Does: expects `index` is `VAL_INT` (otherwise `TypeError`) and target is `List` or `String` (otherwise `TypeError`). For a `List`, validates bounds (`IndexError`), `valueToObject`s the value, frees the old element, stores the new one, and pushes the original target. For a `String`, requires a one-char string value and an in-range index (`IndexError`); if the target is a buffer or a unique non-static string it writes in place and pushes the target, otherwise it clones the string copy-on-write and pushes the clone. `compileIndexAssign` stores the pushed target back into a direct variable target, then pops it and loads `1` so an index assignment expression still evaluates to `1`.
 
 ## Imports and Halt
 
 **`OP_IMPORT`**
 * Operands: 24b path index
-* Does: first scans `stdlibModules` for a native name and `init`s it. Otherwise `resolveImportPath` from `frame->filename`, `readFile`, `initLexer`, `parseProgram`, `compileAST`, checks `frameTop`, builds a new `CallFrame` with `ownsChunk=true` and the same `vars`, and dispatches.
+* Does: first scans `stdlibModules` for a native name and `init`s it. Otherwise `resolveImportPath` from `frame->filename`, `readFile`, `initLexer`, `parseProgram`, `compileAST`, checks operand stack headroom and `frameTop`, builds a new `CallFrame` with `ownsChunk=true` and the same `vars`, and dispatches.
 
 **`OP_DECLARE_VAR` vs `OP_STORE_VAR`:** `DECLARE` is the first `VAR` or `CONSTVAL`/`CONSTREF` for that name, `STORE` is a later plain assignment.
 

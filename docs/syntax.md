@@ -52,6 +52,8 @@ VAR empty = ""
 VAR withEscape = "line one\nline two"
 ```
 
+Strings have value semantics: assigning one string variable to another shares storage copy-on-write, so modifying one variable's string does not change the other.
+
 ### Lists
 
 Lists are ordered collections in square brackets. They can hold different types:
@@ -150,7 +152,7 @@ d.bark(d)            # woof from Rex
 
 You create an instance by calling the class like a function: `Dog()`. Field access uses `.` and is compiled to `OP_PROPERTY_ACCESS` and `OP_PROPERTY_SET`. If you read a missing field you get a `NameError` that says the instance has no property.
 
-Instances keep their fields in their own `SymbolTable` and keep a pointer to the `Class`. `to_string` for `class`, `instance`, `function`, `file`, and `list` currently reports “not yet available” and returns a `ProgramError`.
+Instances keep their fields in their own `SymbolTable` and keep a pointer to the `Class`. `to_string` converts numbers, strings, and lists; conversion of `class`, `instance`, `function`, `file`, and other unsupported types raises a catchable `RuntimeError` saying conversion is not yet available.
 
 ## Indexing
 
@@ -167,7 +169,7 @@ lst[1] = 99
 lst[1] = lst[1]  # also ok
 ```
 
-Out of range or assigning a multi character string to a string index raises `IndexError`. Assignment to a list index uses `freeObject` correctly and checks `ownsValue` for strings.
+Out of range indices raise `IndexError`, and assigning a string whose length is not one to a string index also raises `IndexError`. For a variable `s`, `s[0] = "a"` stores the updated string back into `s`; because strings are copy-on-write, aliases keep their previous value. List index assignment replaces the element in the shared list, so the change is visible through aliases. An index assignment expression evaluates to `1`.
 
 ## Operators
 
@@ -177,7 +179,7 @@ Arc gives you the familiar set:
 * **Comparison:** `==` `!=` `<` `>` `<=` `>=` - each pushes `1` or `0`
 * **Logical:** `AND` `OR` `NOT` (all case insensitive)
 
-Comparisons on numbers use `double` or `int64_t` directly on the `Value` stack for speed. `OP_DIV` checks for `0` and raises `ValueError: Division by zero`. String `+` concatenates, string `* int` repeats.
+Comparisons on numbers use `double` or `int64_t` directly on the `Value` stack for speed. `OP_DIV` checks for `0` and raises `ValueError: Division by zero`. String `+` concatenates, and string `* int` repeats; string growth paths have overflow guards, and an oversized concatenation or repetition raises `ValueError`.
 
 Unknown binary or unary operators do not crash. The compiler emits a yellow warning that names the operator and says the operation will be ignored.
 
@@ -238,7 +240,7 @@ CATCH e THEN
 END
 ```
 
-`TRY` compiles to `OP_TRY_PUSH catch`, `body`, `OP_TRY_POP`, `OP_JUMP end`, `catch: STORE_VAR e, POP, handler, end:`. At runtime `vmRun` keeps a `tryStack`. On error it unwinds frames, restores `sp` and `ip`, pushes the error string, and continues at the catch. If no `TRY` is on the stack, the error returns from `vmRun`.
+`TRY` compiles to `OP_TRY_PUSH catch`, `body`, `OP_TRY_POP`, `OP_JUMP end`, `catch: STORE_VAR e, POP, handler, end:`. At runtime `vmRun` keeps a `tryStack`. On error it unwinds frames, restores `sp` and `ip`, pushes the error string, and continues at the catch. If no `TRY` is on the stack, the error returns from `vmRun`. Nested `TRY` handlers are capped at 256; exceeding the limit raises a catchable `RuntimeError`.
 
 ### DO ... END
 
