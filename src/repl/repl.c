@@ -99,7 +99,7 @@ void registerBuiltins(SymbolTable* table) {
   freeObject((Object*)stream_tellFn);
 
   NativeFunction* stream_seekFn = initNativeFunction("stream_seek", builtIn_stream_seek, 3, false);
-  setTable(table, internIdentifier("stream_seek", 1), VAL_OBJ((Object*)stream_seekFn));
+  setTable(table, internIdentifier("stream_seek", 11), VAL_OBJ((Object*)stream_seekFn));
   freeObject((Object*)stream_seekFn);
 
   // Errors
