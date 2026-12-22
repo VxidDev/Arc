@@ -431,7 +431,7 @@ Object *vmRun(VM *vm) {
         PUSH(VAL_INT(((Number*)c)->as.i));
       else if (c->type == OBJ_NUMBER_FLOAT)
         PUSH(VAL_FLOAT(((Number*)c)->as.f));
-      else if (c->isStatic || c->type == OBJ_FUNCTION || c->type == OBJ_STRING)
+      else if (c->isStatic)
         PUSH(VAL_OBJ(c)); // constants are owned by chunk
       else
         PUSH(copyValue(objectToValue(c)));
@@ -459,7 +459,7 @@ Object *vmRun(VM *vm) {
           PUSH(VAL_INT(((Number*)obj)->as.i));
         else if (obj->type == OBJ_NUMBER_FLOAT)
           PUSH(VAL_FLOAT(((Number*)obj)->as.f));
-        else if (obj->isStatic || obj->type == OBJ_FUNCTION)
+        else if (obj->isStatic)
           PUSH(VAL_OBJ(obj)); 
         else
           PUSH(copyValue(objectToValue(obj)));
@@ -768,8 +768,7 @@ Object *vmRun(VM *vm) {
           else
             item = copyValue(objectToValue(elem));
         } else { 
-          char buf[2] = { ((String *)iterable)->value[index], '\0' };
-          item = VAL_OBJ((Object *)initString(buf, 1));
+          item = VAL_OBJ((Object *)getCharString((unsigned char)((String *)iterable)->value[index]));
         }
 
         PUSH(item);
@@ -825,8 +824,7 @@ Object *vmRun(VM *vm) {
           HANDLE_ERROR(); 
         }
 
-        char buf[2] = { str->value[i], '\0' };
-        PUSH(VAL_OBJ((Object *)initString(buf, 1)));
+        PUSH(VAL_OBJ((Object *)getCharString((unsigned char)str->value[i])));
 
       } else if (LIKELY(target->type == OBJ_LIST)) {
         List *list = (List *)target;
@@ -884,11 +882,28 @@ Object *vmRun(VM *vm) {
           HANDLE_ERROR();  
         }
 
+        Object *newObj = valueToObject(val);
+        if (UNLIKELY(!newObj)) {
+          VM_ERR(initRuntimeError, "Out of memory.");
+          freeValue(idxVal);
+          freeValue(targetVal);
+          HANDLE_ERROR();
+        }
+
         freeObject(list->objects[i]);
-        list->objects[i] = valueToObject(val); 
+        list->objects[i] = newObj;
+
+        PUSH(targetVal);
       } else if (target->type == OBJ_STRING) {
         String *str = (String *)target;
         Object *valObj = valueToObject(val);
+
+        if (UNLIKELY(!valObj)) {
+          VM_ERR(initRuntimeError, "Out of memory.");
+          freeValue(idxVal);
+          freeValue(targetVal);
+          HANDLE_ERROR();
+        }
 
         if (UNLIKELY(i < 0 || (uint64_t)i >= str->len || valObj->type != OBJ_STRING || ((String *)valObj)->len != 1)) {
           VM_ERR(initIndexError, "Index out of range or invalid value.");
@@ -898,8 +913,27 @@ Object *vmRun(VM *vm) {
           HANDLE_ERROR(); 
         }
 
-        str->value[i] = ((String *)valObj)->value[0]; 
-        freeObject(valObj);
+        char c = ((String *)valObj)->value[0];
+
+        if (str->isBuffer || (!str->base.isStatic && str->base.refCount == 1)) {
+          str->value[i] = c;
+          freeObject(valObj);
+          PUSH(targetVal);
+        } else {
+          String *copy = initString(str->value, str->len);
+          if (UNLIKELY(!copy)) {
+            VM_ERR(initRuntimeError, "Out of memory.");
+            freeObject(valObj);
+            freeValue(idxVal);
+            freeValue(targetVal);
+            HANDLE_ERROR();
+          }
+
+          copy->value[i] = c;
+          freeObject(valObj);
+          freeValue(targetVal);
+          PUSH(VAL_OBJ((Object *)copy));
+        }
       } else {
         VM_ERR(initTypeError, "Target is not indexable.");
         freeValue(val);
@@ -908,10 +942,7 @@ Object *vmRun(VM *vm) {
         HANDLE_ERROR(); 
       }
 
-      PUSH(VAL_INT(1));
       freeValue(idxVal);
-      freeValue(targetVal);
-      
       DISPATCH();
     }
 

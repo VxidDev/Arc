@@ -65,7 +65,7 @@ typedef struct String {
   char *value;
   uint64_t len, capacity;
   long hash;
-  bool isBuffer, ownsValue;
+  bool isBuffer, ownsValue, finished;
 } String;
 
 typedef struct List {
@@ -169,6 +169,7 @@ String* initString(char *value, uint64_t len);
 String* noCopyInitString(char *value, uint64_t len);
 String* initStringConst(char *value, uint64_t len);
 String* initStringBuffer(size_t initialCapacity);
+String* getCharString(unsigned char c);
 String* copyString(String *str);
 char* internIdentifier(const char* value, uint64_t len);
 

@@ -1032,6 +1032,38 @@ static void compileIndexAssign(ASTNode *node, Compiler *c) {
 
   setPosFromNode(c, node);
   emitByte(c, OP_INDEX_SET);
+
+  /*
+   * Strings are values, so OP_INDEX_SET pushes the (possibly cloned)
+   * target back. Store that result into a direct variable target;
+   * lists and nested lvalues still work through shared references.
+   */
+  if (ia->target->type == NODE_VARACCESS) {
+    VarAccessNode *va = (VarAccessNode *)ia->target;
+
+    if (c->isFunction) {
+      int slot = resolveLocal(c, va->token.val.s);
+      if (slot >= 0) {
+        if (!c->locals[slot].isMutable) {
+          compileError(c, node, "Cannot assign to a constant.");
+          return;
+        }
+
+        emitBytes(c, OP_STORE_LOCAL, (uint8_t)slot);
+      } else {
+        emitByte(c, OP_STORE_VAR);
+        emitConstRef(c, internString(c, va->token.val.s, strlen(va->token.val.s)));
+      }
+    } else {
+      emitByte(c, OP_STORE_VAR);
+      emitConstRef(c, internString(c, va->token.val.s, strlen(va->token.val.s)));
+    }
+  }
+
+  /* Preserve the historical result of an index assignment: 1. */
+  emitByte(c, OP_POP);
+  emitByte(c, OP_LOAD_CONST);
+  emitConstRef(c, addNumberConst(c, (Object*)initInt(1)));
 }
 
 static void compileFunctionCall(ASTNode *node, Compiler *c) {

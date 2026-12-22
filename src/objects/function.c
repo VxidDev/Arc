@@ -82,6 +82,7 @@ Function* initFunction(FunctionNode* node) {
 
   func->base.type = OBJ_FUNCTION;
   func->base.isStatic = false;
+  func->base.refCount = 1;
 
   func->body = node->body;
   func->chunk = NULL;

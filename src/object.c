@@ -40,7 +40,12 @@ Object* copyObject(Object* obj) {
     case OBJ_NUMBER_FLOAT:
       return (Object*)copyNumber((Number*)obj);
     case OBJ_STRING:
-      return (Object*)copyString((String*)obj);
+      /* Strings are reference-counted and copy-on-write. */
+      obj->refCount++;
+      return obj;
+    case OBJ_FUNCTION:
+      obj->refCount++;
+      return obj;
     case OBJ_LIST:
     case OBJ_INSTANCE:
       obj->refCount++;
@@ -61,18 +66,29 @@ void freeObject(Object* obj) {
       poolFree(numberPool, obj);
       return;
 
-    case OBJ_STRING:
+    case OBJ_STRING: {
       String* s = (String*)obj;
+      if (s->base.refCount > 1) {
+        s->base.refCount--;
+        return;
+      }
       if (s->ownsValue && s->value) free(s->value);
       poolFree(stringPool, obj); 
-      return; 
+      return;
+    }
  
-    case OBJ_FUNCTION:
-      if (((Function*)obj)->chunk) 
-        freeChunk(((Function*)obj)->chunk);
+    case OBJ_FUNCTION: {
+      Function* f = (Function*)obj;
+      if (f->base.refCount > 1) {
+        f->base.refCount--;
+        return;
+      }
+      if (f->chunk)
+        freeChunk(f->chunk);
 
       poolFree(functionPool, obj);
       return;
+    }
 
     case OBJ_RETURN: {
       freeObject(((Return*)obj)->value);
@@ -105,14 +121,11 @@ void freeObject(Object* obj) {
       for (uint64_t i = 0; i < list->size; i++) {
         Object* elem = list->objects[i];
 
-          if (elem && !elem->isStatic) {
+        if (elem && !elem->isStatic) {
           if (elem->type == OBJ_NUMBER_INT || elem->type == OBJ_NUMBER_FLOAT)
             poolFree(numberPool, elem);
-          else if (elem->type == OBJ_STRING) {
-            String *se = (String*)elem;
-            if (se->ownsValue && se->value) free(se->value);
-            poolFree(stringPool, elem);
-          } else freeObject(elem);
+          else
+            freeObject(elem);
         }
       }
 

@@ -6,6 +6,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 #include "../../include/object.h"
 #include "../../include/utils.h"
@@ -98,6 +99,12 @@ String *initStringBuffer(size_t initialCapacity) {
   if (!str) return NULL;
 
   size_t cap = initialCapacity ? initialCapacity : 16;
+
+  if (cap == SIZE_MAX) {
+    poolFree(stringPool, str);
+    return NULL;
+  }
+
   str->value = malloc(cap + 1);
 
   if (!str->value) {
@@ -107,11 +114,13 @@ String *initStringBuffer(size_t initialCapacity) {
 
   str->value[0] = '\0';
   str->base.type = OBJ_STRING;
-  str->base.isStatic = true;  
+  str->base.isStatic = false;
+  str->base.refCount = 1;
   str->len = 0;
   str->capacity = cap;
   str->isBuffer = true;
   str->ownsValue = true;
+  str->finished = false;
 
   return str;
 }
@@ -121,23 +130,30 @@ String *initString(char *value, uint64_t len) {
 
   if (!str) return NULL;
 
-  str->value = malloc(len + 1);
+  if (len == UINT64_MAX) {
+    poolFree(stringPool, str);
+    return NULL;
+  }
+
+  str->value = malloc((size_t)len + 1);
 
   if (!str->value) {
     poolFree(stringPool, str);
     return NULL;
   }
   
-  memcpy(str->value, value, len);
+  if (len > 0 && value) memcpy(str->value, value, (size_t)len);
   str->value[len] = '\0';
   
   str->base.type = OBJ_STRING;
   str->base.isStatic = false;
+  str->base.refCount = 1;
 
   str->len = len;
   str->capacity = len;
   str->isBuffer = false;
   str->ownsValue = true;
+  str->finished = false;
 
   return str;
 }
@@ -154,11 +170,13 @@ String *noCopyInitString(char *value, uint64_t len) {
  
   str->base.type = OBJ_STRING;
   str->base.isStatic = false;
+  str->base.refCount = 1;
 
   str->len = len;
   str->capacity = len;
   str->isBuffer = false;
   str->ownsValue = true;
+  str->finished = false;
 
   return str;
 }
@@ -171,13 +189,47 @@ String *initStringConst(char *value, uint64_t len) {
   str->value = value;
   str->base.type = OBJ_STRING;
   str->base.isStatic = true;
+  str->base.refCount = 1;
 
   str->len = len;
   str->capacity = len;
   str->isBuffer = false;
   str->ownsValue = false;
+  str->finished = false;
 
   return str;
+}
+
+/*
+ * One-character strings are extremely common (indexing, for-in over strings,
+ * char_to_string). Cache all 256 byte values as immutable static strings.
+ */
+String *getCharString(unsigned char c) {
+  static String cache[256];
+  static char values[256][2];
+  static bool initialized = false;
+
+  if (!initialized) {
+    for (int i = 0; i < 256; i++) {
+      values[i][0] = (char)i;
+      values[i][1] = '\0';
+
+      cache[i].base.type = OBJ_STRING;
+      cache[i].base.isStatic = true;
+      cache[i].base.refCount = 1;
+      cache[i].value = values[i];
+      cache[i].len = 1;
+      cache[i].capacity = 1;
+      cache[i].hash = 0;
+      cache[i].isBuffer = false;
+      cache[i].ownsValue = false;
+      cache[i].finished = false;
+    }
+
+    initialized = true;
+  }
+
+  return &cache[c];
 }
 
 String *copyString(String *str) {
@@ -187,16 +239,21 @@ String *copyString(String *str) {
 
 String *addString(String *dest, const String *src) {
   if (!dest || !src) return NULL;
+  if (dest->len > SIZE_MAX - src->len) return NULL;
 
   size_t lenDest = dest->len;
   size_t lenSrc = src->len;
   size_t total = lenDest + lenSrc;
+
+  if (total > SIZE_MAX - 2) return NULL;
+
+  bool shared = dest->base.isStatic || dest->base.refCount > 1;
  
-  if (total + 1 > dest->capacity) {
+  if (shared || total > dest->capacity) {
     String *res = poolAlloc(stringPool);
     if (!res) return NULL;
     
-    uint64_t newCap = total * 2;
+    size_t newCap = total > SIZE_MAX / 2 ? total + 1 : total * 2;
     char *buf = malloc(newCap + 1);
 
     if (!buf) {
@@ -204,22 +261,24 @@ String *addString(String *dest, const String *src) {
       return NULL;
     }
 
-    memcpy(buf, dest->value, lenDest);
-    memcpy(buf + lenDest, src->value, lenSrc);
+    if (lenDest > 0) memcpy(buf, dest->value, lenDest);
+    if (lenSrc > 0) memcpy(buf + lenDest, src->value, lenSrc);
     buf[total] = '\0';
 
     res->value = buf;
     res->base.type = OBJ_STRING;
     res->base.isStatic = false;
+    res->base.refCount = 1;
     res->len = total;
     res->capacity = newCap;
     res->isBuffer = false;
     res->ownsValue = true;
+    res->finished = false;
 
     return res;
   }
   
-  memcpy(dest->value + lenDest, src->value, lenSrc);
+  if (lenSrc > 0) memcpy(dest->value + lenDest, src->value, lenSrc);
   dest->len = total;
   dest->value[total] = '\0';
 
@@ -233,10 +292,13 @@ String *mulString(String *dest, const Number *src) {
   if (times <= 0) return initString("", 0);
 
   size_t len = dest->len;
-  if (len != 0 && (size_t)times > SIZE_MAX / len) return NULL;
+  if (len == 0) return initString("", 0);
+  if ((uint64_t)times > (SIZE_MAX - 1) / len) return NULL;
   size_t total = len * (size_t)times;
+
+  bool shared = dest->base.isStatic || dest->base.refCount > 1;
   
-  if (total + 1 > dest->capacity) {
+  if (shared || total > dest->capacity) {
     String *res = poolAlloc(stringPool);
     if (!res) return NULL;
 
@@ -257,10 +319,12 @@ String *mulString(String *dest, const Number *src) {
     res->value = buf;
     res->base.type = OBJ_STRING;
     res->base.isStatic = false;
+    res->base.refCount = 1;
     res->len = total;
     res->capacity = total;
     res->isBuffer = false;
     res->ownsValue = true;
+    res->finished = false;
 
     return res;
   }
