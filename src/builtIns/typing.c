@@ -71,7 +71,7 @@ Object* builtIn_to_string(Object** args, size_t argCount) {
   Object* arg0 = args[0];
 
   switch (arg0->type) {
-    case OBJ_STRING: return copyObject(arg0);
+    case OBJ_STRING: return (Object*)copyString((String*)arg0);
 
     case OBJ_NUMBER_INT: { 
       int64_t val = ((Number*)arg0)->as.i;

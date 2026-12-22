@@ -5,6 +5,7 @@
 
 #include <string.h>
 #include <stdlib.h>
+#include <stdint.h>
 
 static int __countTokens_internal(const char *str, const char *delim) {
   int count = 1;
@@ -140,20 +141,39 @@ Object* builtIn_append_char(Object** args, size_t argCount) {
     return (Object*)initProgramError("Expected 2nd argument's length to be 1.");
   }
 
-  char c = cStr->value[0];
-  
-  if (s->base.isStatic && !s->isBuffer) {
-    String* fresh = initString(s->value, s->len);
-    if (!fresh) return (Object*)initProgramError("Failed to append character (Memory error)");
-    s = fresh;
+  if (s->isBuffer && (s->finished || !s->value)) {
+    return (Object*)initProgramError("String buffer has already been finalized.");
   }
 
-  if (s->len + 1 >= s->capacity) {
+  char c = cStr->value[0];
+  bool cloned = false;
+  
+  if (!s->isBuffer && (s->base.isStatic || s->base.refCount > 1)) {
+    String* fresh = initString(s->value ? s->value : "", s->len);
+    if (!fresh) return (Object*)initProgramError("Failed to append character (Memory error)");
+    s = fresh;
+    cloned = true;
+  }
+
+  if (s->len >= UINT64_MAX - 1) {
+    if (cloned) freeObject((Object*)s);
+    return (Object*)initProgramError("Failed to append character (Memory error)");
+  }
+
+  if (s->len >= s->capacity) {
     size_t newCap = s->capacity ? s->capacity * 2 : 8;
+    if (newCap <= s->len) newCap = (size_t)s->len + 1;
+    if (newCap > SIZE_MAX - 1) {
+      if (cloned) freeObject((Object*)s);
+      return (Object*)initProgramError("Failed to append character (Memory error)");
+    }
 
-    char *buf = realloc(s->value, newCap);
+    char *buf = realloc(s->value, newCap + 1);
 
-    if (!buf) return (Object*)initProgramError("Failed to append character (Memory error)");
+    if (!buf) {
+      if (cloned) freeObject((Object*)s);
+      return (Object*)initProgramError("Failed to append character (Memory error)");
+    }
 
     s->value = buf;
     s->capacity = newCap;
@@ -186,7 +206,31 @@ Object* builtIn_string_finish(Object** args, size_t argCount) {
 
   String* buf = (String*)obj;
 
-  String* result = noCopyInitString(buf->value, buf->len);
+  if (!buf->isBuffer) {
+    return (Object*)initProgramError("Expected argument 1 to be a string buffer.");
+  }
+
+  if (buf->finished || !buf->value) {
+    return (Object*)initProgramError("String buffer has already been finalized.");
+  }
+
+  char* empty = malloc(1);
+  if (!empty) {
+    return (Object*)initProgramError("Failed to finalize string buffer.");
+  }
+  empty[0] = '\0';
+
+  char* value = buf->value;
+  uint64_t len = buf->len;
+
+  /* Detach the buffer's storage so the result owns it exclusively. */
+  buf->value = empty;
+  buf->len = 0;
+  buf->capacity = 0;
+  buf->ownsValue = true;
+  buf->finished = true;
+
+  String* result = noCopyInitString(value, len);
   if (!result) return (Object*)initProgramError("Failed to finalize string buffer.");
 
   return (Object*)result;
@@ -235,6 +279,5 @@ Object* builtIn_char_to_string(Object** args, size_t argCount) {
     return (Object*)initProgramError("Char code out of byte range (0-255).");
   }
 
-  char buf[2] = { (char)code, '\0' };
-  return (Object*)initString(buf, 1);
+  return (Object*)getCharString((unsigned char)code);
 }
