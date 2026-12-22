@@ -19,8 +19,9 @@ assert_eq(is_digit("9"), 1, "is_digit '9'")
 assert_eq(is_digit("a"), 0, "is_digit 'a'")
 assert_eq(is_digit("hello"), 0, "is_digit 'hello'")
 
-# is_digit: known bug - only checks first char
-# "12ab" returns 1 because '1' is a digit, but logically should return 0
-# assert_eq(is_digit("12ab"), 0, "is_digit '12ab'")
+# is_digit checks every character
+assert_eq(is_digit("12ab"), 0, "is_digit '12ab'")
+assert_eq(is_digit("12345"), 1, "is_digit '12345'")
+assert_eq(is_digit(""), 0, "is_digit empty string")
 
 print("test_properties_builtin.arc passed\n")

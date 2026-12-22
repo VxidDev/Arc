@@ -41,9 +41,11 @@ Object* builtIn_is_digit(Object** args, size_t argCount) {
   }
 
   String* s = (String*)obj;
-  char c = s->value[0];
+
+  if (s->len == 0) return (Object*)initInt(0);
 
   for (uint64_t i = 0; i < s->len; i++) {
+    unsigned char c = (unsigned char)s->value[i];
     if (!(c >= '0' && c <= '9')) return (Object*)initInt(0); 
   }
 
