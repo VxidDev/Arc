@@ -422,7 +422,7 @@ static inline Token _singleCharToken(Lexer *lexer, TokType tokenType) {
 
 Token lexNextToken(Lexer *lexer, Error **error) {
   for (;;) {
-    if (lexer->currChar == ' ' || lexer->currChar == '\t' || lexer->currChar == '\n') {
+    if (lexer->currChar == ' ' || lexer->currChar == '\t' || lexer->currChar == '\n' || lexer->currChar == '\r') {
       advanceLexer(lexer);
       continue;
     }
