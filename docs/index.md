@@ -16,10 +16,11 @@ Welcome to Arc. This is the map. If you read these in order you will know how to
 These are the modules you can `IMPORT` in your programs:
 
 * **[I/O](stdlib/io.md)** - `open_file`, `read_file`, `write_file`, `close_file`, streams.
-* **[Types and Properties](stdlib/typing.md)** - `typeof`, `to_int`, `to_string`, `len_of`.
-* **[String](stdlib/string.md)** - `split_string`, `char_at`, `append_char`, `string_buffer`, `string_finish`.
-* **[List](stdlib/list.md)** - `append_list`, `pop_list`, `range` and friends.
-* **[System and Time](stdlib/sys.md)** - `get_os`, `getenv`, `system`, filesystem helpers, `perf_counter`.
+* **[Types](stdlib/typing.md)** - `typeof`, `to_int`, `to_string`, `len_of`.
+* **[Properties](stdlib/properties.md)** - `is_digit` and the `is_int` helper.
+* **[String](stdlib/string.md)** - `split_string`, `char_at`, `char_to_string`, `append_char`, `string_buffer`, `string_finish`.
+* **[List](stdlib/list.md)** - `append_list`, `pop_list`, `range`.
+* **[System and Time](stdlib/sys.md)** - `get_os`, `getenv`, `system`, filesystem helpers, `perf_counter`, `sleep`, `randint`, `stdlib_path`.
 * **[Math](stdlib/math.md)** - constants and functions you expect from `math.arc`.
 * **[Assert](stdlib/assert.md)** - `assert_eq`, `assert_true` for tests and examples.
 * **[JSON](stdlib/json.md)** - pure Arc JSON, plus a fast C version in **[C JSON](stdlib/json_clib.md)**.
