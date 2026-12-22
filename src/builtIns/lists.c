@@ -2,6 +2,7 @@
 #include "../../include/utils.h"
 
 #include <stdlib.h>
+#include <stdint.h>
 
 Object* builtIn_append_list(Object** args, size_t argCount) {
   (void)argCount;
@@ -17,9 +18,15 @@ Object* builtIn_append_list(Object** args, size_t argCount) {
   List *list = (List*)arg0;
 
   if (list->size >= list->capacity) {
-    size_t tmpCap = list->capacity * 2;
+    if (list->capacity > UINT64_MAX / 2)
+      return (Object*)initProgramError("Failed to append item to a list.");
 
-    void *tmp = realloc(list->objects, tmpCap * sizeof(Object*));
+    uint64_t tmpCap = list->capacity * 2;
+
+    if (tmpCap > SIZE_MAX / sizeof(Object*))
+      return (Object*)initProgramError("Failed to append item to a list.");
+
+    void *tmp = realloc(list->objects, (size_t)tmpCap * sizeof(Object*));
 
     if (!tmp) return (Object*)initProgramError("Failed to append item to a list.");
 
@@ -27,7 +34,10 @@ Object* builtIn_append_list(Object** args, size_t argCount) {
     list->objects = tmp;
   }
 
-  list->objects[list->size++] = copyObject(args[1]);
+  Object* copy = copyObject(args[1]);
+  if (!copy) return (Object*)initProgramError("Failed to append item to a list.");
+
+  list->objects[list->size++] = copy;
   return (Object*)list;
 }
 
@@ -49,7 +59,10 @@ Object* builtIn_pop_list(Object** args, size_t argCount) {
   }
   
   list->size--;
+  Object* popped = list->objects[list->size];
   list->objects[list->size] = NULL;
+
+  if (popped) freeObject(popped);
 
   return arg0;
 }
@@ -79,17 +92,50 @@ Object* builtIn_range(Object** args, size_t argCount) {
   int64_t start = ((Number*)startObj)->as.i;
   int64_t end = ((Number*)endObj)->as.i;
 
-  int64_t step = (start <= end) ? 1 : -1;
-  int64_t count = llabs(end - start);
+  int64_t step;
+  uint64_t count;
 
-  Object** objects = malloc(sizeof(Object*) * count);
+  if (start <= end) {
+    step = 1;
+    count = (uint64_t)end - (uint64_t)start;
+  } else {
+    step = -1;
+    count = (uint64_t)start - (uint64_t)end;
+  }
 
-  for (int64_t i = 0; i < count; i++) {
-    objects[i] = (Object*)initInt(start + i * step);
+  if (count > SIZE_MAX / sizeof(Object*))
+    return (Object*)initProgramError("Range is too large.");
+
+  size_t allocCount = count == 0 ? 1 : (size_t)count;
+  Object** objects = malloc(sizeof(Object*) * allocCount);
+
+  if (!objects)
+    return (Object*)initProgramError("Failed to allocate range.");
+
+  int64_t cur = start;
+
+  for (uint64_t i = 0; i < count; i++) {
+    Object* n = (Object*)initInt(cur);
+    if (!n) {
+      for (uint64_t j = 0; j < i; j++) freeObject(objects[j]);
+      free(objects);
+      return (Object*)initProgramError("Failed to allocate range.");
+    }
+
+    objects[i] = n;
+    cur += step;
   }
 
   Object* ret = (Object*)initList(objects, count, count);
+
+  if (!ret) {
+    for (uint64_t i = 0; i < count; i++) freeObject(objects[i]);
+  }
+
   free(objects);
+
+  if (!ret)
+    return (Object*)initProgramError("Failed to allocate range.");
 
   return ret;
 }
