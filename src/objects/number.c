@@ -101,7 +101,7 @@ ErrType addNumber(Number* dest, const Number* src) {
     return ERR_NONE;
   }
 
-  dest->as.i = toLong(src) + toLong(dest);
+  dest->as.i = (int64_t)((uint64_t)toLong(src) + (uint64_t)toLong(dest));
   return ERR_NONE;
 }
 
@@ -118,7 +118,7 @@ ErrType subNumber(Number* dest, const Number* src) {
     return ERR_NONE;
   }
 
-  dest->as.i = toLong(src) - toLong(dest);
+  dest->as.i = (int64_t)((uint64_t)toLong(src) - (uint64_t)toLong(dest));
   return ERR_NONE;
 }
 
@@ -152,7 +152,7 @@ ErrType mulNumber(Number* dest, const Number* src) {
     return ERR_NONE;
   }
 
-  dest->as.i = toLong(src) * toLong(dest);
+  dest->as.i = (int64_t)((uint64_t)toLong(src) * (uint64_t)toLong(dest));
   return ERR_NONE;
 }
 

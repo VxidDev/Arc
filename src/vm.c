@@ -92,11 +92,6 @@ static inline bool isTruthy(Value v) {
 
 #define LOCAL(slot) (vm->locals[frame->localsBase + (slot)])
 
-#define DISPATCH() do { \
-  op = READ_BYTE(); \
-  goto *dispatch[op]; \
-} while(0)
-
 #define VM_ERR(initFn, msg) do { \
   if (!*vm->err) { \
     frame->currentInstr = (uint32_t)(ip - frame->chunk->code); \
@@ -114,6 +109,11 @@ static inline bool isTruthy(Value v) {
     *(vm)->err = initFn(_ps, _pe, (frame)->chunk->filename, msg, (frame)->chunk->sourcetext); \
   } \
 } while (0)
+
+#define DISPATCH() do { \
+  op = READ_BYTE(); \
+  goto *dispatch[op]; \
+} while(0)
 
 #define HANDLE_ERROR() \
   if (LIKELY(vm->tryStackTop > 0)) { \
@@ -140,7 +140,7 @@ static inline bool isTruthy(Value v) {
       PUSH(objectToValue((Object *)initString("Unknown Error", 13))); \
     } \
     SAVE_STATE(); \
-    continue; \
+    goto dispatch_next; \
   } else { \
     SAVE_STATE(); \
     return NULL; \
@@ -157,6 +157,11 @@ Value copyValue(Value v) {
   if (obj->isStatic) return v;
 
   return VAL_OBJ(copyObject(obj));
+}
+
+static inline void freeArgs(Value *args, int count) {
+  for (int i = 0; i < count; i++)
+    freeValue(args[i]);
 }
 
 static inline Value objectToValue(Object *o) {
@@ -273,6 +278,12 @@ static Value doArith(VM *vm, CallFrame* frame, OpCode op, Value a, Value b, uint
 
     if (op == OP_ADD && aStr && bStr) {
       String *r = addString((String *)aObj, (String *)bObj);
+      if (!r) {
+        freeValue(a);
+        freeValue(b);
+        VM_ERR_FRAME(vm, frame, initValueError, "String concatenation produced a string that is too large.");
+        return VAL_NULL();
+      }
       returnedDest = (r == (String *)aObj);
       res = VAL_OBJ((Object *)r);
     }
@@ -283,6 +294,8 @@ static Value doArith(VM *vm, CallFrame* frame, OpCode op, Value a, Value b, uint
       String *r = mulString((String *)aObj, &tmp);
 
       if (!r) { 
+        freeValue(a);
+        freeValue(b);
         VM_ERR_FRAME(vm, frame, initValueError, "String repetition produced a string that is too large.");
         return VAL_NULL();
       }
@@ -420,6 +433,7 @@ Object *vmRun(VM *vm) {
   };
 
   for (;;) {
+    dispatch_next: ;
     DISPATCH();
 
     OP_LOAD_CONST: {
@@ -539,7 +553,7 @@ Object *vmRun(VM *vm) {
       uint8_t flags = READ_BYTE();
       Value val = PEEK(0);
 
-      bool isMutable   = flags & 0x1;
+      bool isMutable = flags & 0x1;
       bool isReference = flags & 0x2;
       
       uint32_t typeAnnotationIdx = _read_const_idx(&ip);
@@ -602,17 +616,23 @@ Object *vmRun(VM *vm) {
  
     OP_ADD: {
       Value b = POP(); Value a = POP();
-      if (LIKELY(IS_INT(a) && IS_INT(b))) { PUSH(VAL_INT(AS_INT(a) + AS_INT(b))); DISPATCH(); }
+      if (LIKELY(IS_INT(a) && IS_INT(b))) {
+        PUSH(VAL_INT((int64_t)((uint64_t)AS_INT(a) + (uint64_t)AS_INT(b)))); DISPATCH();
+      }
       ARITH_SLOW(OP_ADD);
     }
     OP_SUB: {
       Value b = POP(); Value a = POP();
-      if (LIKELY(IS_INT(a) && IS_INT(b))) { PUSH(VAL_INT(AS_INT(a) - AS_INT(b))); DISPATCH(); }
+      if (LIKELY(IS_INT(a) && IS_INT(b))) {
+        PUSH(VAL_INT((int64_t)((uint64_t)AS_INT(a) - (uint64_t)AS_INT(b)))); DISPATCH();
+      }
       ARITH_SLOW(OP_SUB);
     }
     OP_MUL: {
       Value b = POP(); Value a = POP();
-      if (LIKELY(IS_INT(a) && IS_INT(b))) { PUSH(VAL_INT(AS_INT(a) * AS_INT(b))); DISPATCH(); }
+      if (LIKELY(IS_INT(a) && IS_INT(b))) {
+        PUSH(VAL_INT((int64_t)((uint64_t)AS_INT(a) * (uint64_t)AS_INT(b)))); DISPATCH();
+      }
       ARITH_SLOW(OP_MUL);
     }
     OP_DIV: {
@@ -677,7 +697,7 @@ Object *vmRun(VM *vm) {
       Value a = POP();
       
       if (LIKELY(a.type == VAL_INT)) 
-        PUSH(VAL_INT(-AS_INT(a)));
+        PUSH(VAL_INT((int64_t)(0 - (uint64_t)AS_INT(a))));
       else if (a.type == VAL_FLOAT) 
         PUSH(VAL_FLOAT(-AS_FLOAT(a)));
       else { 
@@ -789,13 +809,27 @@ Object *vmRun(VM *vm) {
       Object* smallBuf[64];
       Object** items = (count <= 64) ? smallBuf : (Object**)malloc(sizeof(Object*) * count);
 
+      if (UNLIKELY(!items)) {
+        VM_ERR(initRuntimeError, "Out of memory.");
+        HANDLE_ERROR();
+      }
+
       for (uint32_t i = 0; i < count; i++) 
         items[count - 1 - i] = valueToObject(PEEK(i));
       
       sp -= count;
 
-      PUSH(VAL_OBJ((Object*)initList(items, count, count)));
+      List *list = initList(items, count, count);
+      if (UNLIKELY(!list)) {
+        for (uint32_t i = 0; i < count; i++) freeObject(items[i]);
+        if (items != smallBuf) free(items);
+        VM_ERR(initRuntimeError, "Out of memory.");
+        HANDLE_ERROR();
+      }
+
       if (items != smallBuf) free(items);
+
+      PUSH(VAL_OBJ((Object*)list));
 
       DISPATCH();
     }
@@ -809,6 +843,13 @@ Object *vmRun(VM *vm) {
         freeValue(idxVal);
         freeValue(targetVal);
         HANDLE_ERROR(); 
+      }
+
+      if (UNLIKELY(!IS_OBJ(targetVal))) {
+        VM_ERR(initTypeError, "Target is not indexable.");
+        freeValue(idxVal);
+        freeValue(targetVal);
+        HANDLE_ERROR();
       }
 
       int64_t i = AS_INT(idxVal);
@@ -866,6 +907,14 @@ Object *vmRun(VM *vm) {
         freeValue(idxVal);
         freeValue(targetVal);
         HANDLE_ERROR(); 
+      }
+
+      if (UNLIKELY(!IS_OBJ(targetVal))) {
+        VM_ERR(initTypeError, "Target is not indexable.");
+        freeValue(val);
+        freeValue(idxVal);
+        freeValue(targetVal);
+        HANDLE_ERROR();
       }
 
       int64_t i = AS_INT(idxVal);
@@ -957,6 +1006,7 @@ Object *vmRun(VM *vm) {
 
       if (UNLIKELY(!IS_OBJ(calleeVal))) {
         VM_ERR(initTypeError, "Object is not callable.");
+        freeArgs(args, argCount);
         HANDLE_ERROR();
       }
 
@@ -969,6 +1019,7 @@ Object *vmRun(VM *vm) {
           char buf[256];
           snprintf(buf, sizeof(buf), "Function \"%s\" expects %zu arguments, got %d.", func->name, func->paramCount, argCount);
           VM_ERR(initRuntimeError, buf);
+          freeArgs(args, argCount);
           freeValue(calleeVal);
           HANDLE_ERROR();
         }
@@ -980,6 +1031,7 @@ Object *vmRun(VM *vm) {
         }
 
         if (UNLIKELY(!func->chunk)) {
+          freeArgs(args, argCount);
           freeValue(calleeVal);
           VM_ERR(initRuntimeError, "Bytecode chunk is null. (internal error)");
           HANDLE_ERROR();
@@ -987,12 +1039,14 @@ Object *vmRun(VM *vm) {
 
         if (vm->frameTop >= VM_CALL_STACK_MAX) {
           VM_ERR(initRuntimeError, "Call stack overflow.");
+          freeArgs(args, argCount);
           freeValue(calleeVal);
           HANDLE_ERROR();
         }
 
         if (UNLIKELY(vm->localsTop + (int)func->maxLocals > VM_LOCALS_MAX)) {
           VM_ERR(initRuntimeError, "Locals stack overflow.");
+          freeArgs(args, argCount);
           freeValue(calleeVal);
           HANDLE_ERROR();
         }
@@ -1050,32 +1104,47 @@ Object *vmRun(VM *vm) {
           }
           
           VM_ERR(initRuntimeError, buf);
+          freeArgs(args, argCount);
           freeValue(calleeVal);
           HANDLE_ERROR();
         }
 
         Object* objArgsBuf[16];
         Object** objArgs = (argCount <= 16) ? objArgsBuf : (Object**)malloc(sizeof(Object*) * argCount);
-        bool wasObjBuf[16];
-        bool *wasObj = (argCount <= 16) ? wasObjBuf : (bool*)malloc(sizeof(bool) * argCount);
+
+        if (UNLIKELY(!objArgs)) {
+          freeArgs(args, argCount);
+          freeValue(calleeVal);
+          VM_ERR(initRuntimeError, "Out of memory.");
+          HANDLE_ERROR();
+        }
 
         for (int i = 0; i < argCount; i++) {
-          wasObj[i] = IS_OBJ(args[i]);     // snapshot BEFORE the reentrant call
           objArgs[i] = valueToObject(args[i]);
+
+          if (UNLIKELY(!objArgs[i])) {
+            for (int j = 0; j < i; j++) freeObject(objArgs[j]);
+            freeArgs(args + i, argCount - i);
+            if (objArgs != objArgsBuf) free(objArgs);
+            freeValue(calleeVal);
+            VM_ERR(initRuntimeError, "Out of memory.");
+            HANDLE_ERROR();
+          }
         }
         
         SAVE_STATE();
         Object *res = nf->function(objArgs, argCount);
         REFRESH_FRAME();
 
+        bool keptRes = false;
         for (int i = 0; i < argCount; i++) {
-          if (!wasObj[i])
-            freeObject(objArgs[i]);
-          else if (objArgs[i] != res)
-            freeObject(objArgs[i]);
+          if (!keptRes && objArgs[i] == res) {
+            keptRes = true;
+            continue;
+          }
+          freeObject(objArgs[i]);
         }
 
-        if (wasObj != wasObjBuf) free(wasObj);
         if (objArgs != objArgsBuf) free(objArgs);
           
         if (UNLIKELY(res && res->type == OBJ_ERROR)) {
@@ -1158,6 +1227,7 @@ Object *vmRun(VM *vm) {
       }
 
       VM_ERR(initTypeError, "Object is not callable.");
+      freeArgs(args, argCount);
       freeValue(calleeVal);
       HANDLE_ERROR();
     }
@@ -1171,6 +1241,9 @@ Object *vmRun(VM *vm) {
           .frameTop = vm->frameTop,
           .stackTop = (int)(sp - vm->stack)
         };
+      } else {
+        VM_ERR(initRuntimeError, "Try stack overflow.");
+        HANDLE_ERROR();
       }
 
       DISPATCH();
@@ -1193,6 +1266,11 @@ Object *vmRun(VM *vm) {
       }
 
       char *resolvedPath = resolveImportPath(frame->filename, name);
+
+      if (UNLIKELY(!resolvedPath)) {
+        VM_ERR(initRuntimeError, "Failed to resolve imported file path.");
+        HANDLE_ERROR();
+      }
       
       if (_DEBUG) { 
         printf("[debug] vm->filename: %s\n", vm->filename);
