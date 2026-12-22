@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <inttypes.h>
 #include <stdlib.h>
+#include <limits.h>
 
 static void compileWarn(Compiler *c, Position start, Position end, const char *msg) {
   if (!c->filename) return;
@@ -92,11 +93,32 @@ static inline void setPosFromNode(Compiler *c, ASTNode *node) {
   setPos(c, s, e);
 }
 
+static void compileErrorAt(Compiler *c, Position start, Position end, const char *msg) {
+  if (c->err && !*c->err)
+    *c->err = initRuntimeError(start, end, c->filename, (char*)msg, c->sourcetext);
+}
+
+static void compileError(Compiler *c, ASTNode *node, const char *msg) {
+  compileErrorAt(c, getNodeStart(node), getNodeEnd(node), msg);
+}
+
 static bool internTableResize(InternTable *t, size_t oldCap, size_t newCap) {
   if (_DEBUG) printf("[debug] Resizing intern table.\n");
 
-  InternEntry *newEntries = arenaRealloc(objectArena, t->entries, oldCap * sizeof(InternEntry), newCap * sizeof(InternEntry));
+  InternEntry *newEntries = arenaAlloc(objectArena, newCap * sizeof(InternEntry));
   if (!newEntries) return false;
+
+  memset(newEntries, 0, newCap * sizeof(InternEntry));
+
+  for (size_t i = 0; i < oldCap; i++) {
+    if (!t->entries[i].used) continue;
+
+    size_t slot = hashStr(t->entries[i].str, t->entries[i].len) & (newCap - 1);
+    while (newEntries[slot].used)
+      slot = (slot + 1) & (newCap - 1);
+
+    newEntries[slot] = t->entries[i];
+  }
 
   t->entries = newEntries;
   t->cap = newCap;
@@ -109,6 +131,8 @@ static uint32_t internString(Compiler *c, char *str, size_t len) {
     size_t cap = INTERN_TABLE_INIT_CAP;
     c->intern.entries = arenaAlloc(objectArena, cap * sizeof(InternEntry));
     if (!c->intern.entries) goto oom;
+
+    memset(c->intern.entries, 0, cap * sizeof(InternEntry));
 
     c->intern.cap = cap;
     c->intern.count = 0;
@@ -137,13 +161,8 @@ static uint32_t internString(Compiler *c, char *str, size_t len) {
     return 0;
   }
 
-  Object *obj;
-  if (len > 0) {
-    char* interned = internIdentifier(str, len);
-    obj = (Object *)initStringConst(interned, len);
-  } else {
-    obj = (Object *)initString(str, len);
-  }
+  char* interned = internIdentifier(str, len);
+  Object *obj = (Object *)initStringConst(interned, len);
 
   if (!obj) goto oom;
 
@@ -180,34 +199,6 @@ oom:
     c->filename, "Out of memory.", c->sourcetext);
   return 0;
 }
-
-static uint32_t addStringConst(Compiler *c, char *str, size_t len) {
-  if (c->chunk->constCount >= 0xFFFFFF) {
-    if (c->err && !*c->err)
-      *c->err = initRuntimeError(
-        (Position){0,0,0}, (Position){0,0,0},
-        c->filename,
-        "Too many constants in chunk.",
-        c->sourcetext);
-
-    return 0;
-  }
-
-  Object *obj = (Object *)initString(str, len);
-  if (!obj) {
-    if (c->err && !*c->err)
-      *c->err = initRuntimeError(
-      (Position){0,0,0}, (Position){0,0,0},
-      c->filename, "Out of memory.", c->sourcetext);
-    return 0;
-  }
-
-  int raw = chunkAddConst(c->chunk, obj);
-  if (raw < 0) return 0;
-
-  return (uint32_t)raw;
-}
-
 
 #define CHUNK_INIT_CAP 256 // TODO: add flag for this 
 #define CONST_INIT_CAP 64 // TODO: add flag for this 
@@ -288,9 +279,11 @@ void freeChunk(Chunk *chunk) {
     if (!obj) continue;
 
     if (obj->type == OBJ_STRING) {
-      String *s = (String*)obj;
-      if (s->ownsValue && s->value) free(s->value);
-      poolFree(stringPool, obj);
+      if (!obj->isStatic) {
+        String *s = (String*)obj;
+        if (s->ownsValue && s->value) free(s->value);
+        poolFree(stringPool, obj);
+      }
     } else if (!obj->isStatic) {
       freeObject(obj);
     }
@@ -374,6 +367,11 @@ static int emitJump(Compiler *c, uint8_t op) {
 static void patchJump(Compiler *c, int offset) {
   int jump = (int)c->chunk->count - offset - 2;
 
+  if (jump < INT16_MIN || jump > INT16_MAX) {
+    compileErrorAt(c, c->posStart, c->posEnd, "Jump offset is too large.");
+    jump = 0;
+  }
+
   c->chunk->code[offset] = (jump >> 8) & 0xFF;
   c->chunk->code[offset + 1] = jump & 0xFF;
 }
@@ -387,6 +385,11 @@ static void emitLoop(Compiler *c, int loopStart) {
   emitByte(c, 0xFF);
 
   int offset = loopStart - (int)c->chunk->count;
+
+  if (offset < INT16_MIN || offset > INT16_MAX) {
+    compileErrorAt(c, c->posStart, c->posEnd, "Loop body is too large.");
+    offset = 0;
+  }
 
   c->chunk->code[jumpBytesPos] = (offset >> 8) & 0xFF;
   c->chunk->code[jumpBytesPos + 1] = offset & 0xFF;
@@ -510,7 +513,7 @@ static void compileString(ASTNode *node, Compiler *c) {
   setPosFromNode(c, node);
 
   emitByte(c, OP_LOAD_CONST);
-  emitConstRef(c, addStringConst(c, str->token.val.s, str->len));
+  emitConstRef(c, internString(c, str->token.val.s, str->len));
 }
 
 static void compileVarAccess(ASTNode *node, Compiler *c) {
@@ -552,6 +555,9 @@ static void compileVarAssign(ASTNode *node, Compiler *c) {
         emitBytes(c, OP_STORE_LOCAL, (uint8_t)slot);
         return;
       }
+
+      compileError(c, node, "Too many local variables (max 256).");
+      return;
     } else {
       int slot = resolveLocal(c, va->identifier);
       if (slot >= 0) {
@@ -774,7 +780,13 @@ static void compileFor(ASTNode *node, Compiler *c) {
   int exitJump = emitJump(c, OP_FOR_ITER);
   
   int slot = -1;
-  if (c->isFunction) slot = addLocal(c, fn->ident.val.s, true, false);
+  if (c->isFunction) {
+    slot = addLocal(c, fn->ident.val.s, true, false);
+    if (slot < 0) {
+      compileError(c, node, "Too many local variables (max 256).");
+      return;
+    }
+  }
 
   if (slot >= 0) {
     emitBytes(c, OP_STORE_LOCAL, (uint8_t)slot);
@@ -822,7 +834,17 @@ static void compileFor(ASTNode *node, Compiler *c) {
  */
 static void compileFunction(ASTNode *node, Compiler *c) {
   FunctionNode *fn = (FunctionNode *)node;
+
+  if (fn->paramCount > UINT8_MAX) {
+    compileError(c, node, "Too many parameters (max 255).");
+    return;
+  }
+
   Function *func = initFunction(fn);
+  if (!func) {
+    compileError(c, node, "Out of memory.");
+    return;
+  }
 
   // compile body with a fresh compiler marked as function scope
   Compiler fc = {0};
@@ -840,8 +862,14 @@ static void compileFunction(ASTNode *node, Compiler *c) {
   setPosFromNode(&fc, fn->body);
 
   // pre-declare parameters as locals in order
-  for (size_t i = 0; i < fn->paramCount; i++)
-    addLocal(&fc, fn->params[i], true, false);
+  for (size_t i = 0; i < fn->paramCount; i++) {
+    if (addLocal(&fc, fn->params[i], true, false) < 0) {
+      compileError(c, node, "Too many local variables (max 256).");
+      freeChunk(fc.chunk);
+      freeObject((Object *)func);
+      return;
+    }
+  }
 
   if (fn->body->type == NODE_PROGRAM)
     compileProgram(fn->body, &fc);
@@ -945,6 +973,10 @@ static void compileReturn(ASTNode *node, Compiler *c) {
 
   if (forDepth > 0 && c->isFunction) {
     int tmpSlot = addLocal(c, "$ret_tmp", true, false);
+    if (tmpSlot < 0) {
+      compileError(c, node, "Too many local variables (max 256).");
+      return;
+    }
 
     emitBytes(c, OP_STORE_LOCAL, (uint8_t)tmpSlot);
     emitByte(c, OP_POP);
@@ -1004,6 +1036,11 @@ static void compileIndexAssign(ASTNode *node, Compiler *c) {
 
 static void compileFunctionCall(ASTNode *node, Compiler *c) {
   FunctionCallNode *fc = (FunctionCallNode *)node;
+
+  if (fc->argCount > UINT8_MAX) {
+    compileError(c, node, "Too many arguments (max 255).");
+    return;
+  }
 
   compileNode(fc->callee, c);
 
