@@ -88,7 +88,7 @@ void* poolAlloc(MemPool* pool) {
   if (MP_LIKELY(pool->top > 0))
     return pool->slots[--pool->top];
 
-  return malloc(pool->objSize);
+  return calloc(1, pool->objSize);
 }
 
 void poolFree(MemPool* pool, void* obj) {
