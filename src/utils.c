@@ -139,8 +139,14 @@ char* tokToString(const TokType type) {
   }
 }
 
-void getDirectory(const char* path, char* out) {
-  strcpy(out, path);
+bool getDirectory(const char* path, char* out, size_t outSize) {
+  if (!path || !out || outSize == 0) return false;
+
+  int written = snprintf(out, outSize, "%s", path);
+  if (written < 0 || (size_t)written >= outSize) {
+    out[0] = '\0';
+    return false;
+  }
 
   char* slash = strrchr(out, '/');
 
@@ -153,10 +159,18 @@ void getDirectory(const char* path, char* out) {
 
   #endif // _WIN32
 
-  if (slash)
+  if (slash) {
     *slash = '\0';
-  else
-    strcpy(out, ".");
+  } else {
+    if (outSize < 2) {
+      out[0] = '\0';
+      return false;
+    }
+    out[0] = '.';
+    out[1] = '\0';
+  }
+
+  return true;
 }
 
 static int hasExtension(const char* path) {
@@ -177,12 +191,18 @@ char* resolveImportPath(const char* currentFile, const char* importPath) {
   if (importPath[0] == '@') {
     const char *path = importPath + 1;
     char buffer[4096];
+    int written;
 
     if (hasExtension(path)) {
-      snprintf(buffer, sizeof(buffer), "%s/%s", ARC_LIB_DIR, path);
+      written = snprintf(buffer, sizeof(buffer), "%s/%s", ARC_LIB_DIR, path);
     } else {
-      snprintf(buffer, sizeof(buffer), "%s/%s.arc", ARC_LIB_DIR, path);
+      written = snprintf(buffer, sizeof(buffer), "%s/%s.arc", ARC_LIB_DIR, path);
     }
+
+    if (written < 0 || (size_t)written >= sizeof(buffer)) {
+      return NULL;
+    }
+
     return stringDup(buffer);
   }
 
@@ -191,7 +211,9 @@ char* resolveImportPath(const char* currentFile, const char* importPath) {
   }
 
   char dir[4096];
-  getDirectory(currentFile, dir);
+  if (!getDirectory(currentFile, dir, sizeof(dir))) {
+    return NULL;
+  }
 
   char buffer[4096];
   
