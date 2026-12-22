@@ -18,9 +18,11 @@ static void printInternal(Object* obj) {
       printf("%f", ((Number*)obj)->as.f);
       break;
 
-    case OBJ_STRING:
-      printf("%s", ((String*)obj)->value);
+    case OBJ_STRING: {
+      String *s = (String*)obj;
+      if (s->value) printf("%s", s->value);
       break;
+    }
 
     case OBJ_LIST: {
       List* list = (List*)obj;
@@ -57,10 +59,10 @@ Object* builtIn_print(Object** args, size_t argCount) {
 }
 
 Object* builtIn_get_input(Object** args, size_t argCount) {
-  if (argCount > 1) {
+  if (argCount != 1) {
     char buf[256];
 
-    snprintf(buf, sizeof(buf), "Expected at most 1 argument, received %zu.", argCount);
+    snprintf(buf, sizeof(buf), "Expected 1 argument, received %zu.", argCount);
 
     return (Object*)initProgramError(buf);
   }
@@ -80,7 +82,8 @@ Object* builtIn_get_input(Object** args, size_t argCount) {
   size_t size = 0;
   size_t capacity = 256;
 
-  char* buf = malloc(capacity);
+  /* +1 leaves room for the NUL terminator at exactly capacity bytes. */
+  char* buf = malloc(capacity + 1);
 
   if (!buf) {
     return (Object*)initProgramError("Unable to read input from user.");
@@ -90,9 +93,14 @@ Object* builtIn_get_input(Object** args, size_t argCount) {
 
   while ((c = getchar()) != EOF && c != '\n') {
     if (size >= capacity) {
+      if (capacity > SIZE_MAX / 2 - 1) {
+        free(buf);
+        return (Object*)initProgramError("Input too large.");
+      }
+
       capacity *= 2;
 
-      void* tmp = realloc(buf, capacity);
+      void* tmp = realloc(buf, capacity + 1);
 
       if (!tmp) {
         free(buf);
@@ -108,6 +116,7 @@ Object* builtIn_get_input(Object** args, size_t argCount) {
   buf[size] = '\0';
 
   Object* s = (Object*)noCopyInitString(buf, size);
+  if (!s) return (Object*)initProgramError("Unable to read input from user.");
   return s;
 }
 

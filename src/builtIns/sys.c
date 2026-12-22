@@ -6,6 +6,7 @@
 #include <inttypes.h>
 #include <errno.h>
 #include <string.h>
+#include <limits.h>
 
 #ifndef _WIN32 
   #include <unistd.h> // TODO: windows support 
@@ -98,30 +99,44 @@ Object* builtIn_write(Object** args, size_t argCount) {
   Object* len = args[2];
   
   if (fd->type != OBJ_NUMBER_INT) {
-    char buf[256];
-    snprintf(buf, sizeof(buf), "Expected argument 1 to be object of type 'int', received '%s'.", typeofobj(fd));
-    return (Object*)initProgramError(buf);
+    char errbuf[256];
+    snprintf(errbuf, sizeof(errbuf), "Expected argument 1 to be object of type 'int', received '%s'.", typeofobj(fd));
+    return (Object*)initProgramError(errbuf);
   }
 
   if (buf->type != OBJ_STRING) {
-    char buf[256];
-    snprintf(buf, sizeof(buf), "Expected argument 2 to be object of type 'string', received '%s'.", typeofobj(fd));
-    return (Object*)initProgramError(buf);
+    char errbuf[256];
+    snprintf(errbuf, sizeof(errbuf), "Expected argument 2 to be object of type 'string', received '%s'.", typeofobj(buf));
+    return (Object*)initProgramError(errbuf);
   }
 
   if (len->type != OBJ_NUMBER_INT) {
-    char buf[256];
-    snprintf(buf, sizeof(buf), "Expected argument 3 to be object of type 'int', received '%s'.", typeofobj(fd));
-    return (Object*)initProgramError(buf);
+    char errbuf[256];
+    snprintf(errbuf, sizeof(errbuf), "Expected argument 3 to be object of type 'int', received '%s'.", typeofobj(len));
+    return (Object*)initProgramError(errbuf);
   }
   
   Number* fileDesc = (Number*)fd;
   String* buffer = (String*)buf;
   Number* length = (Number*)len;
 
-  int res = write(fileDesc->as.i, buffer->value, length->as.i);
+  if (fileDesc->as.i < 0 || fileDesc->as.i > INT_MAX) {
+    return (Object*)initProgramError("Invalid file descriptor.");
+  }
 
-  return (Object*)initInt(res);
+  if (length->as.i < 0 || (uint64_t)length->as.i > buffer->len) {
+    return (Object*)initProgramError("Invalid write length.");
+  }
+
+  ssize_t res = write((int)fileDesc->as.i, buffer->value, (size_t)length->as.i);
+
+  if (res < 0) {
+    char errbuf[256];
+    snprintf(errbuf, sizeof(errbuf), "Failed to write: %s.", strerror(errno));
+    return (Object*)initProgramError(errbuf);
+  }
+
+  return (Object*)initInt((int64_t)res);
 }
 
 #endif

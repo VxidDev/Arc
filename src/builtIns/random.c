@@ -36,5 +36,10 @@ Object* builtIn_randint(Object** args, size_t argCount) {
 
   int64_t end = ((Number*)args[0])->as.i;
 
-  return (Object*)initInt(pcg32random() % end);
+  if (end <= 0) {
+    return (Object*)initProgramError("randint expects a positive upper bound.");
+  }
+
+  uint64_t r = ((uint64_t)pcg32random() << 32) | (uint64_t)pcg32random();
+  return (Object*)initInt((int64_t)(r % (uint64_t)end));
 }
