@@ -1,4 +1,4 @@
-# Arc Documentation - v0.5.0-beta
+# Arc Documentation - v0.6.0
 
 Welcome to Arc. This is the map. If you read these in order you will know how to build Arc, how to write it, and how it works inside.
 
@@ -35,5 +35,5 @@ These are the modules you can `IMPORT` in your programs:
 3. You want to change the VM or compiler -> read [Architecture](architecture.md), then [Bytecode](bytecode.md) and [Object System](object_system.md).
 4. You want to call C -> read [FFI](ffi.md).
 
-All docs assume `v0.5.0-beta` - bytecode VM, pools and arenas, warnings with source snippets, and the current flag set. If something in the docs does not match what you see when you run `arc --help`, that is a bug - please file it.
+All docs assume `v0.6.0` - bytecode VM, pools and arenas, warnings with source snippets, and the current flag set. If something in the docs does not match what you see when you run `arc --help`, that is a bug - please file it.
 

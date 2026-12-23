@@ -1,4 +1,4 @@
-# Getting Started - Arc v0.5.0-beta
+# Getting Started - Arc v0.6.0
 
 This guide gets you from zero to running Arc, whether you want to try a file, hack on the VM, or install it for daily use.
 
@@ -53,7 +53,7 @@ make V=1   # verbose, shows every compile line
 From the repo root, without installing:
 
 ```bash
-./arc --version          # Arc - version 0.5.0
+./arc --version          # Arc - version 0.6.0
 ./arc --help
 ./arc examples/hello_world.arc
 ./arc -c 'print(1 + 2)'  # run a string
@@ -67,7 +67,7 @@ If you installed with `make install`, you can just run `arc` instead of `./arc`.
 | Flag | What it does |
 |---|---|
 | `-h, --help` | Show help and exit |
-| `-v, --version` | Print version like `Arc - version 0.5.0` |
+| `-v, --version` | Print version like `Arc - version 0.6.0` |
 | `-c, --code <str>` | Run the code in `<str>` instead of a file |
 | `-d, --debug` | Dump tokens, AST, and disassembled bytecode before running |
 | `-p, --float-precision <n>` | How many digits to print for floats |

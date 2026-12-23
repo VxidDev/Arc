@@ -8,7 +8,7 @@
 #include "../vm.h"
 
 #define _MAJOR_VER 0u
-#define _MINOR_VER 5u
+#define _MINOR_VER 6u
 #define _PATCH_VER 0u
 
 #ifndef ARC_LIB_DIR
