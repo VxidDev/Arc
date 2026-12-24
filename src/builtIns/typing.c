@@ -112,6 +112,19 @@ Object* builtIn_to_string(Object** args, size_t argCount) {
       return (Object*)noCopyInitString(str, len);
     }
 
+    case OBJ_POINTER: {
+      void* ptr = ((Pointer*)arg0)->ptr;
+      int len = snprintf(NULL, 0, "<pointer 0x%" PRIxPTR ">", (uintptr_t)ptr);
+      char *str = malloc((size_t)len + 1);
+
+      if (!str) {
+        return (Object*)initProgramError("Failed to convert object to string: Out of memory.");
+      }
+
+      snprintf(str, (size_t)len + 1, "<pointer 0x%" PRIxPTR ">", (uintptr_t)ptr);
+      return (Object*)noCopyInitString(str, (uint64_t)len);
+    }
+
     case OBJ_LIST: {
       List* list = (List*)arg0;
 

@@ -40,6 +40,11 @@ static void printInternal(Object* obj) {
       break;
     }
 
+    case OBJ_POINTER: {
+      printf("<pointer 0x%" PRIxPTR ">", (uintptr_t)((Pointer*)obj)->ptr);
+      break;
+    }
+
     default:
       printf("<object>");
       break;

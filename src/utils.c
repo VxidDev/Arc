@@ -45,6 +45,7 @@ char* typeofobj(const Object* obj) {
     case OBJ_FILE: return "file";
     case OBJ_INSTANCE: return "instance";
     case OBJ_CLASS: return "class";
+    case OBJ_POINTER: return "pointer";
     default: return "object"; 
   }
 }
@@ -60,6 +61,7 @@ char *objTypeToStr(const ObjType type) {
     case OBJ_FILE: return "file";
     case OBJ_INSTANCE: return "instance";
     case OBJ_CLASS: return "class";
+    case OBJ_POINTER: return "pointer";
     default: return "object"; 
   }
 }

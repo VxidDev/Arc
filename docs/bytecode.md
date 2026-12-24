@@ -50,15 +50,15 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 
 **`OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_POW`**
 * Stack: `..., a, b -> ..., result`
-* Does: `a + b` etc. `OP_DIV` checks `b==0` and raises `ValueError: Division by zero`. `OP_POW` uses `pow(double,double)`. String `+` concatenates via `addString`; string `* int` repeats via `mulString`. Both guard length arithmetic and raise `ValueError` (`String concatenation produced a string that is too large.` / `String repetition produced a string that is too large.`) on overflow or allocation failure.
+* Does: `a + b` etc. `OP_DIV` checks `b==0` and raises `ValueError: Division by zero`. `OP_POW` uses `pow(double,double)`. String `+` concatenates via `addString`; string `* int` repeats via `mulString`. Both guard length arithmetic and raise `ValueError` (`String concatenation produced a string that is too large.` / `String repetition produced a string that is too large.`) on overflow or allocation failure. Pointer operands raise `TypeError` for every arithmetic operator.
 
 **`OP_EQ, OP_NE, OP_LT, OP_GT, OP_LTE, OP_GTE`**
 * Stack: `..., a, b -> ..., 0 or 1`
-* Does: numeric compare, null compare, or string compare with `len` check then `memcmp`. `EQ`/`NE` on non-string, non-number returns `false`/`true` without error.
+* Does: numeric compare, null compare (a null `Pointer` equals `null`), pointer address equality for `EQ`/`NE`, or string compare with `len` check then `memcmp`. Pointer ordering (`<`, `>`, `<=`, `>=`) raises `TypeError`. `EQ`/`NE` on otherwise non-string, non-number, non-pointer values returns `false`/`true` without error.
 
 **`OP_AND, OP_OR`**
 * Stack: `..., a, b -> ..., 0 or 1`
-* Does: `int(a) && int(b)` etc.
+* Does: `int(a) && int(b)` etc. Pointer operands raise `TypeError` rather than being coerced to integers.
 
 **`OP_NEG`**
 * Stack: `..., a -> ..., -a`
@@ -66,7 +66,7 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 
 **`OP_NOT`**
 * Stack: `..., a -> ..., !a`
-* Does: logical not for `VAL_INT`/`VAL_FLOAT`, else `TypeError`.
+* Does: logical not for `VAL_INT`/`VAL_FLOAT`, else `TypeError` (including pointers).
 
 ## Control Flow
 
@@ -81,7 +81,7 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 
 **`OP_FOR_PREP`**
 * Stack: `..., iterable -> ..., iterable, length, index`
-* Does: expects `iterable` is `OBJ_LIST` or `OBJ_STRING`, pushes the object back, then `VAL_INT(len)` and `VAL_INT(0)`.
+* Does: expects `iterable` is `OBJ_LIST` or `OBJ_STRING`, pushes the object back, then `VAL_INT(len)` and `VAL_INT(0)`. Other types, including pointers, raise `TypeError: Object is not iterable`.
 
 **`OP_FOR_ITER`**
 * Stack: `..., iterable, length, index -> ..., iterable, length, index, item` or `...,  (cleaned)`
@@ -103,7 +103,7 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 **`OP_CALL`**
 * Stack: `..., callee, arg1..argN -> ..., result`
 * Operands: 8b `N`
-* Does: pops `callee`. If `OBJ_FUNCTION` checks `N==paramCount`, lazy compiles `func->body` if `chunk==NULL`, checks `frameTop`, `localsTop`, and operand stack headroom, saves state, builds a new `CallFrame` with `variables` or `instance->fields`, copies args, zeroes remaining locals to `VAL_UNDEF`, bumps `frameTop`/`localsTop`, and dispatches. If `OBJ_NATIVE_FUNCTION` checks `isVariadic` vs `requiredArgCount`, boxes `Value` args to `Object**` (small buffer `16` or `malloc`), calls `nf->function`, frees all boxed argument references except one when the result is an argument returned unchanged (identity return), and handles `OBJ_ERROR`. If `OBJ_CLASS` frees the arguments, creates an `Instance` via `initInstance`, checks operand stack headroom, `frameTop`, and `localsTop`, and runs its chunk.
+* Does: pops `callee`. If `OBJ_FUNCTION` checks `N==paramCount`, lazy compiles `func->body` if `chunk==NULL`, checks `frameTop`, `localsTop`, and operand stack headroom, saves state, builds a new `CallFrame` with `variables` or `instance->fields`, copies args, zeroes remaining locals to `VAL_UNDEF`, bumps `frameTop`/`localsTop`, and dispatches. If `OBJ_NATIVE_FUNCTION` checks `isVariadic` vs `requiredArgCount`, boxes `Value` args to `Object**` (small buffer `16` or `malloc`), calls `nf->function`, frees all boxed argument references except one when the result is an argument returned unchanged (identity return), and handles `OBJ_ERROR`. If `OBJ_CLASS` frees the arguments, creates an `Instance` via `initInstance`, checks operand stack headroom, `frameTop`, and `localsTop`, and runs its chunk. Any other callee type, including `OBJ_POINTER`, raises `TypeError: Object is not callable.`
 
 **`OP_RETURN`**
 * Stack: `..., result -> ...` (to caller)
@@ -112,12 +112,12 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 **`OP_PROPERTY_ACCESS`**
 * Stack: `..., instance -> ..., value`
 * Operands: 24b name index
-* Does: expects `OBJ_INSTANCE`, `getTableLocal(fields,name)`, pushes copy, frees instance.
+* Does: expects `OBJ_INSTANCE`, `getTableLocal(fields,name)`, pushes copy, frees instance. Other types (including pointers) raise `TypeError: Only instances have properties.`
 
 **`OP_PROPERTY_SET`**
 * Stack: `..., instance, value -> ..., value`
 * Operands: 24b name index
-* Does: expects `OBJ_INSTANCE`, `setTableLocal(fields,name,value)`, pushes `value`, frees instance.
+* Does: expects `OBJ_INSTANCE`, `setTableLocal(fields,name,value)`, pushes `value`, frees instance. Other types (including pointers) raise `TypeError: Only instances have properties.`
 
 ## Collections
 
@@ -128,11 +128,11 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 
 **`OP_INDEX_GET`**
 * Stack: `..., target, index -> ..., value`
-* Does: expects `index` is `VAL_INT` (otherwise `IndexError`) and target is `String` or `List` (otherwise `TypeError`). For a string pushes a cached static one-char string from `getCharString`; for a list pushes unboxed number values or `copyValue` of `objects[i]`. Out of range raises `IndexError`.
+* Does: expects `index` is `VAL_INT` (otherwise `IndexError`) and target is `String` or `List` (otherwise `TypeError`, including pointers). For a string pushes a cached static one-char string from `getCharString`; for a list pushes unboxed number values or `copyValue` of `objects[i]`. Out of range raises `IndexError`.
 
 **`OP_INDEX_SET`**
 * Stack: `..., target, index, value -> ..., target`
-* Does: expects `index` is `VAL_INT` (otherwise `TypeError`) and target is `List` or `String` (otherwise `TypeError`). For a `List`, validates bounds (`IndexError`), `valueToObject`s the value, frees the old element, stores the new one, and pushes the original target. For a `String`, requires a one-char string value and an in-range index (`IndexError`); if the target is a buffer or a unique non-static string it writes in place and pushes the target, otherwise it clones the string copy-on-write and pushes the clone. `compileIndexAssign` stores the pushed target back into a direct variable target, then pops it and loads `1` so an index assignment expression still evaluates to `1`.
+* Does: expects `index` is `VAL_INT` (otherwise `TypeError`) and target is `List` or `String` (otherwise `TypeError`, including pointers). For a `List`, validates bounds (`IndexError`), `valueToObject`s the value, frees the old element, stores the new one, and pushes the original target. For a `String`, requires a one-char string value and an in-range index (`IndexError`); if the target is a buffer or a unique non-static string it writes in place and pushes the target, otherwise it clones the string copy-on-write and pushes the clone. `compileIndexAssign` stores the pushed target back into a direct variable target, then pops it and loads `1` so an index assignment expression still evaluates to `1`.
 
 ## Imports and Halt
 

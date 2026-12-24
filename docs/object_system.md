@@ -30,7 +30,7 @@ Defined in `include/object.h`:
 typedef struct Object { ObjType type; int refCount; bool isStatic; } Object;
 ```
 
-`ObjType` includes `OBJ_NUMBER_INT`, `OBJ_NUMBER_FLOAT`, `OBJ_STRING`, `OBJ_LIST`, `OBJ_FUNCTION`, `OBJ_NATIVE_FUNCTION`, `OBJ_CLASS`, `OBJ_INSTANCE`, `OBJ_FILE`, `OBJ_ERROR`, `OBJ_RETURN`, `OBJ_BREAK`, `OBJ_CONTINUE`, `OBJ_MODULE`, `OBJ_NULL`.
+`ObjType` includes `OBJ_NUMBER_INT`, `OBJ_NUMBER_FLOAT`, `OBJ_STRING`, `OBJ_LIST`, `OBJ_FUNCTION`, `OBJ_NATIVE_FUNCTION`, `OBJ_CLASS`, `OBJ_INSTANCE`, `OBJ_FILE`, `OBJ_ERROR`, `OBJ_RETURN`, `OBJ_BREAK`, `OBJ_CONTINUE`, `OBJ_MODULE`, `OBJ_POINTER`, `OBJ_NULL`.
 
 `isStatic` means the VM will not free it in `freeObject`, and `copyValue` returns it without changing `refCount`. Constants in a `Chunk` (including interned string literals and cached one-byte strings) are marked `isStatic = true`.
 
@@ -48,15 +48,17 @@ typedef struct Object { ObjType type; int refCount; bool isStatic; } Object;
 
 **Class / Instance** `src/objects/class.c` - `Class { Object base; char *name; Chunk *chunk; int maxLocals; }`, `Instance { Object base; Class *klass; SymbolTable *fields; }`. `initClass` copies the class chunk, `initInstance` creates `fields` with `createTable`.
 
+**Pointer** `src/objects/pointer.c` - `Pointer { Object base; void* ptr; PointerCleanup cleanup; }`, where `typedef void (*PointerCleanup)(void* ptr);`. Native addresses are always represented by `OBJ_POINTER` values, never by integers. `initPointer(ptr)` allocates a pointer with no cleanup callback for borrowed or explicitly managed resources; `initPointerWithCleanup(ptr, cleanup)` registers ownership of a native allocation. `copyPointer` (and `copyObject`) increments `refCount`, sharing the address. Pointers print and convert with `to_string` as `<pointer 0x...>`; non-null pointers are truthy and null pointers are falsy. `typeof` reports `"pointer"`. Identity `==`/`!=` compares the stored address (and a null `Pointer` compares equal to `null`), while arithmetic, ordering, indexing, calls, property access, iteration, and `to_int` raise catchable type errors.
+
 **File, Error, Return, Break, Continue, Module** - small wrappers with `initFile`, `initProgramError`, `initReturn`, `initBreak`, `initContinue`.
 
 ## Lifecycles
 
 **Arenas** `src/memarena.c` - `parseArena`, `stringArena`, `objectArena`, `symbolPtrArena`, `poolArena`. `arenaAlloc` bumps `block->size` aligned to 8, `arenaRealloc` tries to grow in place at the tip else copies, `arenaReset` frees all blocks and clears `head` and `current`.
 
-**Pools** `src/mempool.c` - `numberPool`, `stringPool`, `nativeFuncPool`, `functionPool`, `instancePool`, `symbolPool`, `symbolTablePool`. Each has a zeroed slab of `POOL_SIZE 1024` objects plus a zero-initialized `calloc` fallback for overflow allocations. `poolAlloc` pops `slots[top-1]`, `poolFree` returns an object to the slot list or `free`s it if it is not in the slab. `initPool` checks `objSize > SIZE_MAX/POOL_SIZE`, and slot growth checks `cap*2` overflow.
+**Pools** `src/mempool.c` - `numberPool`, `stringPool`, `nativeFuncPool`, `functionPool`, `instancePool`, `symbolPool`, `symbolTablePool`, `pointerPool`. Each has a zeroed slab of `POOL_SIZE 1024` objects plus a zero-initialized `calloc` fallback for overflow allocations. `poolAlloc` pops `slots[top-1]`, `poolFree` returns an object to the slot list or `free`s it if it is not in the slab. `initPool` checks `objSize > SIZE_MAX/POOL_SIZE`, and slot growth checks `cap*2` overflow.
 
-**Copy and free:** `copyObject` returns `isStatic` objects directly. Otherwise it copies numbers, calls `copyFile` for files, and bumps `refCount` for strings, functions, lists, and instances. `freeObject` returns early for `NULL` or `isStatic` objects. `NUMBER` objects go back to `numberPool`; `STRING` and `FUNCTION` decrement `refCount` and release `value` (when `ownsValue`) or the compiled `Chunk` on the last reference; `LIST` decrements `refCount` and, at zero, frees all non-static elements with `freeObject` (using the number pool fast path); `INSTANCE` decrements and calls `freeTable` on its fields at zero; `FILE`, errors, modules, and control objects are freed directly. `forceFreeObject` is a shutdown helper that handles containers and remaining objects.
+**Copy and free:** `copyObject` returns `isStatic` objects directly. Otherwise it copies numbers, calls `copyFile` for files, and bumps `refCount` for strings, functions, lists, instances, and pointers. `freeObject` returns early for `NULL` or `isStatic` objects. `NUMBER` objects go back to `numberPool`; `STRING` and `FUNCTION` decrement `refCount` and release `value` (when `ownsValue`) or the compiled `Chunk` on the last reference; `LIST` decrements `refCount` and, at zero, frees all non-static elements with `freeObject` (using the number pool fast path); `INSTANCE` decrements and calls `freeTable` on its fields at zero; `POINTER` decrements `refCount`, runs `cleanup(ptr)` once on the last reference when `cleanup` is set and `ptr` is non-null, and returns the object to `pointerPool`; `FILE`, errors, modules, and control objects are freed directly. `forceFreeObject` is a shutdown helper that handles containers and remaining objects; for `OBJ_POINTER` it delegates to `freeObject` so reference counts are respected.
 
 **Chunks:** Every object added with `chunkAddConst` is marked `isStatic = true`; string literals are interned once and wrapped by `initStringConst`. `freeChunk` iterates `constants`, skips static objects, frees any non-static string storage or object defensively, resets `count`/`constCount`, and uses the `freed` flag to avoid double frees.
 

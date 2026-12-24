@@ -83,6 +83,9 @@ static inline bool isTruthy(Value v) {
     case OBJ_NUMBER_FLOAT:
       return ((Number*)o)->as.f != 0.0;
 
+    case OBJ_POINTER:
+      return ((Pointer*)o)->ptr != NULL;
+
     default:
       return true;
   }
@@ -249,7 +252,16 @@ static Value doArith(VM *vm, CallFrame* frame, OpCode op, Value a, Value b, uint
   }
 
   if (IS_NULL(a) || IS_NULL(b)) {
-    bool eq = IS_NULL(a) && IS_NULL(b);
+    bool eq = false;
+
+    if (IS_NULL(a) && IS_NULL(b)) {
+      eq = true;
+    } else {
+      Value other = IS_NULL(a) ? b : a;
+      if (IS_OBJ(other) && AS_OBJ(other) && AS_OBJ(other)->type == OBJ_POINTER)
+        eq = ((Pointer*)AS_OBJ(other))->ptr == NULL;
+    }
+
     freeValue(a);
     freeValue(b);
     if (op == OP_EQ) return VAL_INT(eq);
@@ -275,6 +287,22 @@ static Value doArith(VM *vm, CallFrame* frame, OpCode op, Value a, Value b, uint
 
   bool aStr = aObj && aObj->type == OBJ_STRING;
   bool bStr = bObj && bObj->type == OBJ_STRING; 
+  bool aPtr = aObj && aObj->type == OBJ_POINTER;
+  bool bPtr = bObj && bObj->type == OBJ_POINTER;
+
+  if (aPtr || bPtr) {
+    if (op == OP_EQ || op == OP_NE) {
+      bool eq = aPtr && bPtr && ((Pointer*)aObj)->ptr == ((Pointer*)bObj)->ptr;
+      freeValue(a);
+      freeValue(b);
+      return VAL_INT(op == OP_EQ ? eq : !eq);
+    }
+
+    VM_ERR_FRAME(vm, frame, initTypeError, "Incompatible types for operation.");
+    freeValue(a);
+    freeValue(b);
+    return VAL_UNDEF();
+  }
 
   if (aStr || bStr) {
     Value res = VAL_UNDEF();

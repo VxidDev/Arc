@@ -133,7 +133,7 @@ Values are defined in `include/value.h`:
 VAL_UNDEF, VAL_NULL, VAL_INT, VAL_FLOAT, VAL_OBJ
 ```
 
-`VAL_OBJ` points at heap objects like `String`, `List`, `Function`, `Class`, `Instance`, `File`, and `NativeFunction`. Pools back the common ones, arenas back the short lived ones.
+`VAL_OBJ` points at heap objects like `String`, `List`, `Function`, `Class`, `Instance`, `File`, `NativeFunction`, and `Pointer`. Pools back the common ones, arenas back the short lived ones.
 
 ## Testing
 

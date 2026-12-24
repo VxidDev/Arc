@@ -20,6 +20,7 @@ MemPool* symbolPool = NULL;
 MemPool* symbolTablePool = NULL;
 MemPool* functionPool = NULL;
 MemPool* instancePool = NULL;
+MemPool* pointerPool = NULL;
 
 Arena* parseArena = NULL;
 Arena* stringArena = NULL;
@@ -35,6 +36,7 @@ void initMemPools() {
   symbolTablePool = initPool(sizeof(SymbolTable));
   functionPool = initPool(sizeof(Function));
   instancePool = initPool(sizeof(Instance));
+  pointerPool = initPool(sizeof(Pointer));
 }
 
 void initArenas() {
@@ -61,6 +63,7 @@ void freeMemPools() {
   freePool(symbolTablePool);
   freePool(functionPool);
   freePool(instancePool);
+  freePool(pointerPool);
 }
 
 void registerBuiltins(SymbolTable* table) {

@@ -139,6 +139,8 @@ static void printObjInternal(Object* obj) {
     Instance* instance = (Instance*)obj;
     printf("INSTANCE::");
     printObjInternal((Object*)instance->klass);
+  } else if (obj->type == OBJ_POINTER) {
+    printf("<pointer 0x%" PRIxPTR ">", (uintptr_t)((Pointer*)obj)->ptr);
   } else if (obj->type == OBJ_NULL) {
     printf("NULL");
   }

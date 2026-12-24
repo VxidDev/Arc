@@ -52,6 +52,9 @@ Object* copyObject(Object* obj) {
       return obj;
     case OBJ_FILE:
       return (Object*)copyFile((File*)obj);
+    case OBJ_POINTER:
+      obj->refCount++;
+      return obj;
     default: 
       return obj;
   }
@@ -113,6 +116,16 @@ void freeObject(Object* obj) {
       poolFree(instancePool, inst);
       return;
     }
+
+    case OBJ_POINTER: {
+      Pointer* pointer = (Pointer*)obj;
+      if (--pointer->base.refCount > 0) return;
+
+      if (pointer->cleanup && pointer->ptr)
+        pointer->cleanup(pointer->ptr);
+      poolFree(pointerPool, obj);
+      return;
+    }
     
     case OBJ_LIST: {
       List* list = (List*)obj;
@@ -164,6 +177,11 @@ void forceFreeObject(Object* obj) {
 
   if (obj->type == OBJ_NATIVE_FUNCTION) {
     poolFree(nativeFuncPool, obj);
+    return;
+  }
+
+  if (obj->type == OBJ_POINTER) {
+    freeObject(obj);
     return;
   }
   

@@ -31,6 +31,7 @@ extern MemPool* symbolPool;
 extern MemPool* symbolTablePool;
 extern MemPool* functionPool;
 extern MemPool* instancePool;
+extern MemPool* pointerPool;
 
 MemPool* initPool(size_t objSize);
 void* poolAlloc(MemPool* pool) MP_HOT;

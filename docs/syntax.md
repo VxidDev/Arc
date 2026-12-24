@@ -152,7 +152,7 @@ d.bark(d)            # woof from Rex
 
 You create an instance by calling the class like a function: `Dog()`. Field access uses `.` and is compiled to `OP_PROPERTY_ACCESS` and `OP_PROPERTY_SET`. If you read a missing field you get a `NameError` that says the instance has no property.
 
-Instances keep their fields in their own `SymbolTable` and keep a pointer to the `Class`. `to_string` converts numbers, strings, and lists; conversion of `class`, `instance`, `function`, `file`, and other unsupported types raises a catchable `RuntimeError` saying conversion is not yet available.
+Instances keep their fields in their own `SymbolTable` and keep a pointer to the `Class`. `to_string` converts numbers, strings, lists, and pointers (`<pointer 0x...>`); conversion of `class`, `instance`, `function`, `file`, and other unsupported types raises a catchable `RuntimeError` saying conversion is not yet available.
 
 ## Indexing
 
@@ -180,6 +180,8 @@ Arc gives you the familiar set:
 * **Logical:** `AND` `OR` `NOT` (all case insensitive)
 
 Comparisons on numbers use `double` or `int64_t` directly on the `Value` stack for speed. `OP_DIV` checks for `0` and raises `ValueError: Division by zero`. String `+` concatenates, and string `* int` repeats; string growth paths have overflow guards, and an oversized concatenation or repetition raises `ValueError`.
+
+Native addresses are opaque `Pointer` values (typically from FFI) with `typeof(pointer) == "pointer"`. They print as `<pointer 0x...>`; non-null pointers are truthy and null pointers are falsy. Only `==` and `!=` are allowed on pointers, comparing the addresses (a null pointer equals `null`). Pointer arithmetic, ordering, indexing, calls, property access, iteration, and conversion with `to_int` raise catchable type errors. See [FFI](ffi.md) for the full pointer model.
 
 Unknown binary or unary operators do not crash. The compiler emits a yellow warning that names the operator and says the operation will be ignored.
 

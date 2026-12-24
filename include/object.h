@@ -31,6 +31,7 @@ typedef enum ObjType {
   OBJ_CONTINUE,
   OBJ_CLASS,
   OBJ_INSTANCE,
+  OBJ_POINTER,
   OBJ_NULL
 } ObjType;
 
@@ -158,6 +159,15 @@ typedef struct Instance {
   SymbolTable* fields;
 } Instance;
 
+typedef void (*PointerCleanup)(void* ptr);
+
+typedef struct Pointer {
+  Object base;
+
+  void* ptr;
+  PointerCleanup cleanup;
+} Pointer;
+
 Number* initInt(int64_t value);
 Number* initFloat(double value);
 Number* copyNumber(Number *num);
@@ -191,6 +201,10 @@ Object* initNull(void);
 
 Class* initClass(ClassNode* node);
 Instance* initInstance(Class* klass, SymbolTable* globals);
+
+Pointer* initPointer(void* ptr);
+Pointer* initPointerWithCleanup(void* ptr, PointerCleanup cleanup);
+Pointer* copyPointer(Pointer* ptr);
 
 Object* copyObject(Object *obj);
 
