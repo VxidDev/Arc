@@ -27,7 +27,6 @@ var __UI_rect = dl_sym(__ui__, "arcUI_rect", 4, false)
 var __UI_fill_rect = dl_sym(__ui__, "arcUI_fill_rect", 2, false)
 var __UI_point = dl_sym(__ui__, "arcUI_point", 2, false)
 var __UI_point_in_rect = dl_sym(__ui__, "arcUI_point_in_rect", 2, false)
-var __UI_get_event_type = dl_sym(__ui__, "arcUI_get_event_type", 1, false)
 var __UI_get_window_size_pixels = dl_sym(__ui__, "arcUI_get_window_size_pixels", 1, false)
 var __UI_set_window_resizable = dl_sym(__ui__, "arcUI_set_window_resizable", 2, false)
 var __UI_update_rect_pos = dl_sym(__ui__, "arcUI_update_rect_pos", 3, false)
@@ -52,6 +51,10 @@ class Rect
   fn init(self, rect_ptr, x, y, width, height, has_border) then
     if self.is_initialized then
       RuntimeError("Object is already initialized")
+    end
+
+    if typeof(rect_ptr) != "pointer" then
+      RuntimeError("Argument 'rect_ptr' must be a pointer")
     end
 
     self.__rect_ptr = rect_ptr
@@ -169,8 +172,8 @@ class Window
       RuntimeError("Argument 'name' must be a string")
     end 
 
-    if typeof(window_ptr) != "int" then 
-      RuntimeError("Argument 'window_ptr' must be an integer")
+    if typeof(window_ptr) != "pointer" then
+      RuntimeError("Argument 'window_ptr' must be a pointer")
     end 
 
     self.width = width
@@ -191,8 +194,8 @@ class Renderer
       RuntimeError("Object is already initialized")
     end
 
-    if typeof(renderer_ptr) != "int" then 
-      RuntimeError("Argument 'renderer_ptr' must be an integer")
+    if typeof(renderer_ptr) != "pointer" then
+      RuntimeError("Argument 'renderer_ptr' must be a pointer")
     end 
 
     self.__renderer_ptr = renderer_ptr

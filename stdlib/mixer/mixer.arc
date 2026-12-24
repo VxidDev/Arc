@@ -31,6 +31,14 @@ class Sound
       RuntimeError("Object is already initialized")
     end
 
+    if typeof(track_ptr) != "pointer" then
+      RuntimeError("Argument 'track_ptr' must be a pointer")
+    end
+
+    if typeof(audio_ptr) != "pointer" then
+      RuntimeError("Argument 'audio_ptr' must be a pointer")
+    end
+
     self.__track_ptr = track_ptr
     self.__audio_ptr = audio_ptr
     self.is_initialized = true
@@ -47,6 +55,11 @@ class Mixer
     end
 
     self.__mixer_ptr = __mixer_init()
+
+    if typeof(self.__mixer_ptr) != "pointer" then
+      RuntimeError("Failed to create mixer pointer")
+    end
+
     self.is_initialized = true
   end
 
@@ -72,7 +85,13 @@ class Mixer
   end
 
   fn cleanup(self) then
+    if not self.is_initialized then
+      RuntimeError("Object is not initialized")
+    end
+
     __mixer_destroy_mixer(self.__mixer_ptr)
+    self.__mixer_ptr = null
+    self.is_initialized = false
   end
 end
 

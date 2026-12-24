@@ -28,6 +28,10 @@ class Image
     if self.is_initialized then
       RuntimeError("Object is already initialized")
     end
+
+    if typeof(img_ptr) != "pointer" then
+      RuntimeError("Argument 'img_ptr' must be a pointer")
+    end
     
     self.__img_ptr = img_ptr
     self.is_initialized = true
@@ -39,6 +43,7 @@ class Image
     end
 
     __IMG_destroy_texture(self.__img_ptr)
+    self.__img_ptr = null
     self.is_initialized = false
   end
 
@@ -90,6 +95,10 @@ class _image
     end
 
     var raw_img = __IMG_load_texture(renderer.__renderer_ptr, path)
+
+    if typeof(raw_img) != "pointer" then
+      RuntimeError("Failed to load texture pointer")
+    end
 
     var img = Image()
     img.init(img, raw_img)

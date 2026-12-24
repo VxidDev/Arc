@@ -42,26 +42,26 @@ These constants are used to evaluate the `type` property of an `Event` instance:
 * **`__UI_point(x, y)`**
   * **Description:** Allocates a 2D coordinate point structure.
   * **Parameters:** Accepts `x` and `y` coordinates as `Integer` or `Float`.
-  * **Returns:** An internal pointer address (Integer) to the allocated point structure.
+  * **Returns:** A `Pointer` to the allocated point structure. The pointer owns the allocation and frees it when its last reference is released.
 
 * **`__UI_point_in_rect(point_ptr, rect_ptr)`**
   * **Description:** Evaluates a collision check to determine if a point falls within the boundaries of a target rectangle.
   * **Parameters:** 
-    * `point_ptr` (Integer): The pointer address of the target point.
-    * `rect_ptr` (Integer): The pointer address of the target rectangle.
+    * `point_ptr` (Pointer): The pointer to the target point.
+    * `rect_ptr` (Pointer): The pointer to the target rectangle.
   * **Returns:** `1` (Integer) if the point is inside the rectangle bounds; otherwise `0` (Integer).
 
 * **`__UI_update_rect_pos(rect_ptr, x, y)`**
   * **Description:** Updates the positional coordinates of an existing rectangle structure.
   * **Parameters:** 
-    * `rect_ptr` (Integer): The pointer address of the rectangle.
+    * `rect_ptr` (Pointer): The pointer to the rectangle.
     * `x`, `y` (Integer/Float): New positional coordinates.
   * **Returns:** `0` (Integer).
 
 * **`__UI_get_window_size_pixels(window_ptr)`**
-  * **Description:** Retrieves the current pixel resolution dimensions of the targeted window window surface.
+  * **Description:** Retrieves the current pixel resolution dimensions of the targeted window surface.
   * **Parameters:** 
-    * `window_ptr` (Integer): The internal pointer address of the window.
+    * `window_ptr` (Pointer): The pointer to the window.
   * **Returns:** A `List` containing `[width, height]`.
 
 * **`__UI_delay(ms)`**

@@ -10,6 +10,21 @@
 
 static SDL_Event globalEv;
 
+static Object* unwrapPointer(Object* obj, size_t argN, void** out) {
+  Object* err = enforceType(obj, OBJ_POINTER, argN);
+  if (err) return err;
+
+  void* ptr = ((Pointer*)obj)->ptr;
+  if (!ptr) {
+    char buf[256];
+    snprintf(buf, sizeof(buf), "Expected argument %zu to be a non-null pointer.", argN);
+    return (Object*)initProgramError(buf);
+  }
+
+  *out = ptr;
+  return NULL;
+}
+
 // create_stage(width: int, height: int, name: string) -> int64_t
 Object* arcUI_create_stage(Object** args, size_t argCount) {
   (void)argCount;
@@ -56,7 +71,7 @@ Object* arcUI_create_stage(Object** args, size_t argCount) {
 
   SDL_SyncWindow(window);
   
-  Object *tmp[2] = { (Object*)initInt((int64_t)(uintptr_t)window), (Object*)initInt((int64_t)(uintptr_t)renderer) };
+  Object *tmp[2] = { (Object*)initPointer(window), (Object*)initPointer(renderer) };
   List* out = initList(tmp, 2, 2);
 
   return (Object*)out;
@@ -78,10 +93,11 @@ Object* arcUI_delay(Object** args, size_t argCount) {
 Object* arcUI_render_present(Object** args, size_t argCount) {
   (void)argCount;
 
-  Object* err = enforceType(args[0], OBJ_NUMBER_INT, 1); // renderer 
+  void* renderer = NULL;
+  Object* err = unwrapPointer(args[0], 1, &renderer);
   if (err) return err;
   
-  SDL_RenderPresent((void*)(uintptr_t)((Number*)args[0])->as.i);
+  SDL_RenderPresent((SDL_Renderer*)renderer);
 
   return (Object*)initInt(1);
 }
@@ -98,13 +114,15 @@ Object* arcUI_quit(Object** args, size_t argCount) {
 
 Object* arcUI_set_render_draw_color(Object** args, size_t argCount) {
   (void)argCount;
-  
-  for (size_t i = 0; i < 5; i++) {
-    Object* err = enforceType(args[i], OBJ_NUMBER_INT, i + 1);
+
+  void* renderer = NULL;
+  Object* err = unwrapPointer(args[0], 1, &renderer);
+  if (err) return err;
+
+  for (size_t i = 1; i < 5; i++) {
+    err = enforceType(args[i], OBJ_NUMBER_INT, i + 1);
     if (err) return err;
   }
-  
-  void* renderer = (void*)(uintptr_t)((Number*)args[0])->as.i;
 
   int64_t r = ((Number*)args[1])->as.i;
 
@@ -130,7 +148,7 @@ Object* arcUI_set_render_draw_color(Object** args, size_t argCount) {
     return (Object*)initProgramError("Color channel 'A' must be between 0 and 255.");
   }
 
-  bool ok = SDL_SetRenderDrawColor(renderer, r, g, b, a);
+  bool ok = SDL_SetRenderDrawColor((SDL_Renderer*)renderer, r, g, b, a);
 
   if (!ok) {
     char buf[1024];
@@ -144,10 +162,11 @@ Object* arcUI_set_render_draw_color(Object** args, size_t argCount) {
 Object* arcUI_render_clear(Object** args, size_t argCount) {
   (void)argCount;
 
-  Object* err = enforceType(args[0], OBJ_NUMBER_INT, 1);
+  void* renderer = NULL;
+  Object* err = unwrapPointer(args[0], 1, &renderer);
   if (err) return err;
 
-  bool ok = SDL_RenderClear((void*)(uintptr_t)((Number*)args[0])->as.i);
+  bool ok = SDL_RenderClear((SDL_Renderer*)renderer);
 
   if (!ok) {
     char buf[1024];
@@ -322,6 +341,7 @@ Object* arcUI_rect(Object** args, size_t argCount) {
     if (args[i]->type != OBJ_NUMBER_INT && args[i]->type != OBJ_NUMBER_FLOAT) {
       char buf[256];
       snprintf(buf, sizeof(buf), "Expected argument %zu to be object of type 'int' or 'float', received '%s'", i + 1, typeofobj(args[i]));
+      return (Object*)initProgramError(buf);
     }
   }
 
@@ -338,22 +358,21 @@ Object* arcUI_rect(Object** args, size_t argCount) {
 
   *rect = (SDL_FRect){ x, y, width, height };
 
-  return (Object*)initInt((int64_t)(uintptr_t)rect);
+  return (Object*)initPointerWithCleanup(rect, free);
 }
 
 Object* arcUI_fill_rect(Object** args, size_t argCount) {
   (void)argCount;
 
-  Object* err = enforceType(args[0], OBJ_NUMBER_INT, 1); // renderer 
+  void* renderer = NULL;
+  Object* err = unwrapPointer(args[0], 1, &renderer); // renderer
   if (err) return err;
 
-  err = enforceType(args[1], OBJ_NUMBER_INT, 2); // rect ptr
+  void* rectPtr = NULL;
+  err = unwrapPointer(args[1], 2, &rectPtr); // rect ptr
   if (err) return err;
 
-  void* renderer = (void*)(uintptr_t)((Number*)args[0])->as.i;
-  void* rectPtr = (void*)(uintptr_t)((Number*)args[1])->as.i;
-
-  if (!SDL_RenderFillRect(renderer, rectPtr)) {
+  if (!SDL_RenderFillRect((SDL_Renderer*)renderer, (const SDL_FRect*)rectPtr)) {
     char buf[1024];
     snprintf(buf, sizeof(buf), "Failed to fill rect: %s", SDL_GetError());
     return (Object*)initProgramError(buf);
@@ -369,6 +388,7 @@ Object* arcUI_point(Object** args, size_t argCount) {
     if (args[i]->type != OBJ_NUMBER_INT && args[i]->type != OBJ_NUMBER_FLOAT) {
       char buf[256];
       snprintf(buf, sizeof(buf), "Expected argument %zu to be object of type 'int' or 'float', received '%s'", i + 1, typeofobj(args[i]));
+      return (Object*)initProgramError(buf);
     }
   }
   
@@ -383,20 +403,22 @@ Object* arcUI_point(Object** args, size_t argCount) {
 
   *point = (SDL_FPoint){x, y};
 
-  return (Object*)initInt((int64_t)(uintptr_t)point);
+  return (Object*)initPointerWithCleanup(point, free);
 }
 
 Object* arcUI_point_in_rect(Object** args, size_t argCount) {
   (void)argCount;
 
-  Object* err = enforceType(args[0], OBJ_NUMBER_INT, 1); // point ptr
+  void* pointPtr = NULL;
+  Object* err = unwrapPointer(args[0], 1, &pointPtr); // point ptr
   if (err) return err;
 
-  err = enforceType(args[1], OBJ_NUMBER_INT, 2); // rect ptr
+  void* rectPtr = NULL;
+  err = unwrapPointer(args[1], 2, &rectPtr); // rect ptr
   if (err) return err;
   
-  SDL_FPoint *point = (SDL_FPoint*)(uintptr_t)((Number*)args[0])->as.i;
-  SDL_FRect *rect = (SDL_FRect*)(uintptr_t)((Number*)args[1])->as.i;
+  SDL_FPoint *point = (SDL_FPoint*)pointPtr;
+  SDL_FRect *rect = (SDL_FRect*)rectPtr;
   
   if (SDL_PointInRectFloat(point, rect)) {
     return (Object*)initInt(1);
@@ -408,17 +430,19 @@ Object* arcUI_point_in_rect(Object** args, size_t argCount) {
 Object* arcUI_update_rect_pos(Object** args, size_t argCount) {
   (void)argCount;
 
-  Object* err = enforceType(args[0], OBJ_NUMBER_INT, 1); // rect ptr
+  void* rectPtr = NULL;
+  Object* err = unwrapPointer(args[0], 1, &rectPtr); // rect ptr
   if (err) return err;
 
   for (size_t i = 1; i < 3; i++) {
     if (args[i]->type != OBJ_NUMBER_INT && args[i]->type != OBJ_NUMBER_FLOAT) {
       char buf[256];
       snprintf(buf, sizeof(buf), "Expected argument %zu to be object of type 'int' or 'float', received '%s'", i + 1, typeofobj(args[i]));
+      return (Object*)initProgramError(buf);
     }
   }
   
-  SDL_FRect *rect = (SDL_FRect*)(uintptr_t)((Number*)args[0])->as.i;
+  SDL_FRect *rect = (SDL_FRect*)rectPtr;
 
   double x = __get_double((Number*)args[1]);
   double y = __get_double((Number*)args[2]);
@@ -456,10 +480,11 @@ Object* __registerSDLKeys(Object** args, size_t argCount) {
 Object* arcUI_get_window_size_pixels(Object** args, size_t argCount) {
   (void)argCount;
 
-  Object* err = enforceType(args[0], OBJ_NUMBER_INT, 1); // window
+  void* windowPtr = NULL;
+  Object* err = unwrapPointer(args[0], 1, &windowPtr); // window
   if (err) return err;
 
-  SDL_Window* window = (SDL_Window*)(uintptr_t)((Number*)args[0])->as.i;
+  SDL_Window* window = (SDL_Window*)windowPtr;
 
   int w, h;
 
@@ -478,13 +503,14 @@ Object* arcUI_get_window_size_pixels(Object** args, size_t argCount) {
 Object* arcUI_set_window_resizable(Object** args, size_t argCount) {
   (void)argCount;
 
-  Object* err = enforceType(args[0], OBJ_NUMBER_INT, 1); // window
+  void* windowPtr = NULL;
+  Object* err = unwrapPointer(args[0], 1, &windowPtr); // window
   if (err) return err;
 
   err = enforceType(args[1], OBJ_NUMBER_INT, 2); // is resizable
   if (err) return err;
 
-  SDL_Window* window = (SDL_Window*)(uintptr_t)((Number*)args[0])->as.i;
+  SDL_Window* window = (SDL_Window*)windowPtr;
   int64_t isResizable = ((Number*)args[1])->as.i;
 
   if (!SDL_SetWindowResizable(window, isResizable)) {
@@ -499,11 +525,13 @@ Object* arcUI_set_window_resizable(Object** args, size_t argCount) {
 Object* arcUI_destroy_window(Object** args, size_t argCount) {
   (void)argCount;
 
-  Object* err = enforceType(args[0], OBJ_NUMBER_INT, 1); // window 
+  void* windowPtr = NULL;
+  Object* err = unwrapPointer(args[0], 1, &windowPtr); // window
   if (err) return err;
   
-  SDL_Window* window = (SDL_Window*)(uintptr_t)((Number*)args[0])->as.i;
+  SDL_Window* window = (SDL_Window*)windowPtr;
   SDL_DestroyWindow(window);
+  ((Pointer*)args[0])->ptr = NULL;
 
   return (Object*)initInt(1);
 }

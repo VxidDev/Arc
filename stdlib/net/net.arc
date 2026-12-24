@@ -56,7 +56,11 @@ class HTTPServer
     self.backlog = backlog
     self.logging = logging 
     
-    self.__server_ptr = net_HTTPServer(host, port, backlog, logging) # raises error if axionetd's initServer returns NULL
+    self.__server_ptr = net_HTTPServer(host, port, backlog, self.__workers__, logging) # raises error if axionetd's initServer returns NULL
+
+    if typeof(self.__server_ptr) != "pointer" then
+      RuntimeError("Failed to create HTTP server pointer")
+    end
 
     self.is_initialized = true
   end
@@ -74,6 +78,8 @@ class HTTPServer
       RuntimeError("Server is not initialized")
     end
 
-
+    net_free_server(self.__server_ptr)
+    self.__server_ptr = null
+    self.is_initialized = false
   end 
 end 

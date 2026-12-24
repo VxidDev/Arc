@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #include <curl/curl.h>
 
@@ -16,6 +17,68 @@
 
 static CURL* curl = NULL;
 static bool initialized = false;
+
+typedef struct {
+  Axionet* server;
+  AxioRoute** routes;
+  size_t routeCount;
+  size_t routeCapacity;
+  bool started;
+} ArcNetServer;
+
+static Object* unwrapPointer(Object* obj, size_t argN, void** out) {
+  Object* err = enforceType(obj, OBJ_POINTER, argN);
+  if (err) return err;
+
+  void* ptr = ((Pointer*)obj)->ptr;
+  if (!ptr) {
+    char buf[256];
+    snprintf(buf, sizeof(buf), "Expected argument %zu to be a non-null pointer.", argN);
+    return (Object*)initProgramError(buf);
+  }
+
+  *out = ptr;
+  return NULL;
+}
+
+static char* dupString(const char* value) {
+  size_t len = strlen(value) + 1;
+  char* copy = malloc(len);
+
+  if (!copy) return NULL;
+
+  memcpy(copy, value, len);
+  return copy;
+}
+
+static void freeMethodArray(char** methods, size_t count) {
+  if (!methods) return;
+
+  for (size_t i = 0; i < count; i++) {
+    free(methods[i]);
+  }
+
+  free(methods);
+}
+
+static void freeOwnedRoute(AxioRoute* route) {
+  if (!route) return;
+
+  for (int i = 0; i < route->amountOfMethods; i++) {
+    free(route->methods[i]);
+  }
+
+  free(route);
+}
+
+static void destroyUnstartedServer(Axionet* server) {
+  if (!server) return;
+
+  free(server->routes);
+  free(server->host);
+  close(server->fd);
+  free(server);
+}
 
 Object* arcNet_request_init(Object** args, size_t argCount) {
   (void)args;
@@ -148,17 +211,42 @@ Object* arcNet_HttpServer(Object** args, size_t argCount) {
   if (!server) {
     return (Object*)initProgramError("Failed to initialize HTTP server.");
   }
+
+  ArcNetServer* handle = calloc(1, sizeof(ArcNetServer));
+
+  if (!handle) {
+    destroyUnstartedServer(server);
+    return (Object*)initProgramError("Failed to allocate HTTP server handle.");
+  }
+
+  handle->server = server;
+
+  Pointer* ptr = initPointer(handle);
+
+  if (!ptr) {
+    free(handle);
+    destroyUnstartedServer(server);
+    return (Object*)initProgramError("Failed to allocate HTTP server handle.");
+  }
   
-  return (Object*)initInt((int64_t)(uintptr_t)server);
+  return (Object*)ptr;
 }
 
 Object* arcNet_start_server(Object** args, size_t argCount) {
   (void)argCount;
 
-  Object* err = enforceType(args[0], OBJ_NUMBER_INT, 1);
+  void* serverPtr = NULL;
+  Object* err = unwrapPointer(args[0], 1, &serverPtr);
   if (err) return err;
 
-  startServer((Axionet*)(uintptr_t)((Number*)args[0])->as.i);
+  ArcNetServer* handle = (ArcNetServer*)serverPtr;
+
+  if (handle->started) {
+    return (Object*)initProgramError("HTTP server has already been started.");
+  }
+
+  handle->started = true;
+  startServer(handle->server);
   return (Object*)initInt(0);
 }
 
@@ -192,8 +280,15 @@ void __arcNet_axionet_trampoline(AxioRequest *req, AxioResponse *res, axio_Memor
 Object* arcNet_add_route(Object** args, size_t argCount) {
   (void)argCount;
 
-  Object* err = enforceType(args[0], OBJ_NUMBER_INT, 1); // server ptr 
+  void* serverPtr = NULL;
+  Object* err = unwrapPointer(args[0], 1, &serverPtr); // server handle
   if (err) return err;
+
+  ArcNetServer* handle = (ArcNetServer*)serverPtr;
+
+  if (handle->started) {
+    return (Object*)initProgramError("Cannot add routes to a server that has already been started.");
+  }
 
   err = enforceType(args[1], OBJ_STRING, 2); // path 
   if (err) return err;
@@ -204,57 +299,99 @@ Object* arcNet_add_route(Object** args, size_t argCount) {
   err = enforceType(args[3], OBJ_FUNCTION, 4); // handler
   if (err) return err;
 
-  AxioRoute* route = malloc(sizeof(AxioRoute));
+  List* methodsList = (List*)args[2];
+
+  if (methodsList->size > (size_t)AXIO_MAX_METHODS) {
+    return (Object*)initProgramError("Too many HTTP methods for a route.");
+  }
+
+  AxioRoute* route = calloc(1, sizeof(AxioRoute));
 
   if (!route) {
     return (Object*)initProgramError("Failed to register route. (Out of memory)");
   }
 
-  void* server = (void*)(uintptr_t)((Number*)args[0])->as.i;
-  char* path = stringDup(((String*)args[1])->value);
-  
-  if (!path) {
-    free(route);
-    return (Object*)initProgramError("Failed to register route. (Out of memory)");
-  }
+  char* path = ((String*)args[1])->value;
+  char** methods = NULL;
 
-  List* methodsList = (List*)args[2];
-  char** methods = malloc(sizeof(char*) * methodsList->size);
+  if (methodsList->size > 0) {
+    methods = malloc(sizeof(char*) * methodsList->size);
 
-  if (!methods) {
-    free(route);
-    free(path);
-    return (Object*)initProgramError("Failed to register route. (Out of memory)");
+    if (!methods) {
+      free(route);
+      return (Object*)initProgramError("Failed to register route. (Out of memory)");
+    }
   }
 
   for (size_t i = 0; i < methodsList->size; i++) {
     if (methodsList->objects[i]->type != OBJ_STRING) {
+      freeMethodArray(methods, i);
       free(route);
-      free(path);
-
-      for (size_t j = 0; j < i; j++) {
-        free(methods[j]);
-      }
-
       return (Object*)initProgramError("Methods are supposed to be list of strings.");
     }
 
-    methods[i] = stringDup(((String*)methodsList->objects[i])->value);
+    methods[i] = dupString(((String*)methodsList->objects[i])->value);
+
+    if (!methods[i]) {
+      freeMethodArray(methods, i);
+      free(route);
+      return (Object*)initProgramError("Failed to register route. (Out of memory)");
+    }
+  }
+
+  if (handle->routeCount == handle->routeCapacity) {
+    size_t newCapacity = handle->routeCapacity ? handle->routeCapacity * 2 : 4;
+    AxioRoute** grownRoutes = realloc(handle->routes, sizeof(AxioRoute*) * newCapacity);
+
+    if (!grownRoutes) {
+      freeMethodArray(methods, methodsList->size);
+      free(route);
+      return (Object*)initProgramError("Failed to register route. (Out of memory)");
+    }
+
+    handle->routes = grownRoutes;
+    handle->routeCapacity = newCapacity;
   }
 
   Function* func = (Function*)args[3];
+  route->userdata = func;
 
-  bool ok = addRoute(server, path, methods, methodsList->size, __arcNet_axionet_trampoline, route, false);
+  bool ok = addRoute(handle->server, path, methods, methodsList->size, __arcNet_axionet_trampoline, route, false);
 
   if (!ok) {
-    for (size_t i = 0; i < methodsList->size; i++) free(methods[i]);
-    free(methods);
-    free(path);
+    freeMethodArray(methods, methodsList->size);
     free(route);
     return (Object*)initProgramError("Failed to register route.");
   }
 
-  route->userdata = func;
+  handle->routes[handle->routeCount++] = route;
+  free(methods);
+  return (Object*)initInt(1);
+}
 
+Object* arcNet_free_server(Object** args, size_t argCount) {
+  (void)argCount;
+
+  void* serverPtr = NULL;
+  Object* err = unwrapPointer(args[0], 1, &serverPtr);
+  if (err) return err;
+
+  ArcNetServer* handle = (ArcNetServer*)serverPtr;
+  Axionet* server = handle->server;
+
+  for (size_t i = 0; i < handle->routeCount; i++) {
+    freeOwnedRoute(handle->routes[i]);
+  }
+  free(handle->routes);
+
+  if (handle->started) {
+    /* startServer() already freed the route array, host, and fd. */
+    free(server);
+  } else {
+    destroyUnstartedServer(server);
+  }
+
+  free(handle);
+  ((Pointer*)args[0])->ptr = NULL;
   return (Object*)initInt(1);
 }

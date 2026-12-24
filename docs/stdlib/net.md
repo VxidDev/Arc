@@ -47,9 +47,9 @@ A class that provides an interface to configure, spin up, and manage a local HTT
     * `logging` (Boolean)
 
 * **`HTTPServer.start()`**
-  * **Description:** Launches the HTTP server to start listening for incoming requests. Note that the server runs synchronously and can currently only be stopped via `CTRL + C`.
-  * **Throws:** `RuntimeError` if called before the server is successfully initialized.
+  * **Description:** Launches the HTTP server to start listening for incoming requests. Note that the server runs synchronously and can currently only be stopped via `CTRL + C`. Routes must be registered before starting; the internal server handle is a non-null `Pointer`.
+  * **Throws:** `RuntimeError` if called before the server is successfully initialized or if the server has already been started.
 
 * **`HTTPServer.destroy()`**
-  * **Description:** Performs resource cleanup for the server instance. 
+  * **Description:** Performs resource cleanup for the server instance. Releases the native server, its routes, and clears the stored `Pointer` to `null`. A destroyed server cannot be destroyed again without re-initializing it.
   * **Throws:** `RuntimeError` if the server is not initialized.

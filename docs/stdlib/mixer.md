@@ -24,7 +24,7 @@ A global instance named `mixer` is exported by default to serve as the main inte
 An object representing a loaded audio asset. This class is instantiated internally via `Mixer.load_sound()`.
 
 #### Properties
-* `is_initialized` (Boolean): Tracks whether the sound pointers are safely bound.
+* `is_initialized` (Boolean): Tracks whether the sound `Pointer` handles are safely bound.
 
 ---
 
@@ -44,7 +44,7 @@ The core class responsible for managing the audio device state, asset loading, a
   * **Description:** Loads an audio file from the specified file system path into memory.
   * **Parameters:**
     * `path` (String): The path to the audio file.
-  * **Returns:** A new `Sound` object configured with native memory pointers.
+  * **Returns:** A new `Sound` object configured with native `Pointer` handles.
   * **Throws:** `RuntimeError` if the mixer is not initialized.
 
 * **`Mixer.play_sound(sound, loop)`**
@@ -55,4 +55,4 @@ The core class responsible for managing the audio device state, asset loading, a
   * **Throws:** `RuntimeError` if the mixer is not initialized.
 
 * **`Mixer.cleanup()`**
-  * **Description:** Destroys the mixer context and releases native memory handles allocated for the audio device.
+  * **Description:** Destroys the mixer context, releases native memory handles allocated for the audio device, clears the stored `Pointer`, and marks the mixer uninitialized. Calling `cleanup()` again or after teardown raises `RuntimeError`.
