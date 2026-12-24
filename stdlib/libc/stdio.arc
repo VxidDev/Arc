@@ -10,7 +10,7 @@ var stdout = pointer_at(__dl_sym(__libc, "stdout"))
 var stderr = pointer_at(__dl_sym(__libc, "stderr"))
 
 fn getc(stream) then # stream MUST be pointer, no way to validate it there
-  return c_run(__getc_ptr, [C_INT, C_INT], [stream])
+  return c_run(__getc_ptr, [C_INT, C_VOID_PTR], [stream])
 end 
 
 fn getchar() then 
@@ -34,6 +34,8 @@ fn printf(fmt, values) then
       append_list(signature, C_INT)
     elif t == "float" then 
       append_list(signature, C_DOUBLE)
+    elif t == "pointer" then
+      append_list(signature, C_VOID_PTR)
     elif t == "list" then 
       append_list(signature, C_VOID_PTR)
     end 
