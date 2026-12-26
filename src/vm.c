@@ -1521,6 +1521,12 @@ Object *vmRun(VM *vm) {
     OP_IMPORT: {
       String *pathObj = (String *)READ_CONST();
       char *name = pathObj->value;
+#ifndef ARC_EXTRAS
+      if (!strncmp(name, "__extras_", 9)) {
+        VM_ERR(initRuntimeError, "This module requires Arc built with EXTRAS=1.");
+        HANDLE_ERROR();
+      }
+#endif
 
       for (size_t i = 0; stdlibModules[i]; i++) {
         if (strcmp(stdlibModules[i]->name, name) == 0) {

@@ -22,3 +22,16 @@ fn json_get_value(map, key) then
 
   return null
 end 
+
+fn json_has(pairs, key) then
+  for pair in pairs then
+    if pair[0] == key then return true end
+  end
+  return false
+end
+
+fn json_keys(pairs) then
+  var keys = []
+  for pair in pairs then append_list(keys, pair[0]) end
+  return keys
+end

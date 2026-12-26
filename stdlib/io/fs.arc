@@ -32,3 +32,8 @@ fn fs_delete(path) then
 
   return RuntimeError("File I/O error.")
 end 
+
+import "__platform"
+
+fn is_dir(path) then return _file_kind(path) == 1 end
+fn is_file(path) then return _file_kind(path) == 2 end

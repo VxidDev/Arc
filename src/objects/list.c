@@ -14,6 +14,7 @@ List* initList(Object** list, uint64_t size, uint64_t capacity) {
   listobj->base.refCount = 1;
 
   listobj->size = size;
+  listobj->isMapping = false;
   listobj->capacity = capacity > 0 ? capacity : 1;
   
   listobj->objects = malloc(sizeof(Object*) * listobj->capacity);

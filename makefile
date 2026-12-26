@@ -1,7 +1,14 @@
 CC = gcc
 
 SRC_DIR = src
-BUILD_DIR = build
+BUILD_DIR = build$(if $(filter 1,$(EXTRAS)),-extras)
+ifneq (,$(filter debug debug-install,$(MAKECMDGOALS)))
+  BUILD_DIR := $(BUILD_DIR)-debug
+else ifneq (,$(filter release release-install install,$(MAKECMDGOALS)))
+  BUILD_DIR := $(BUILD_DIR)-release
+else ifneq (,$(filter profile,$(MAKECMDGOALS)))
+  BUILD_DIR := $(BUILD_DIR)-profile
+endif
 TARGET = arc
 
 PREFIX ?= /usr
@@ -16,7 +23,12 @@ endif
 CLIB_SRC_DIR = stdlib/clib
 
 C_SRC = $(shell find $(SRC_DIR) -name '*.c')
-OBJ = $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(C_SRC))
+ifeq ($(EXTRAS),1)
+  C_SRC += vendor/tomlc17/tomlc17.c
+else
+  C_SRC := $(filter-out src/extras/%,$(C_SRC))
+endif
+OBJ = $(patsubst %.c,$(BUILD_DIR)/%.o,$(C_SRC))
 
 LDLIBS = -lm -lffi
 
@@ -135,10 +147,11 @@ install-libs:
 	
 	$(Q)find stdlib -name "*.arc" -exec install -Dm644 {} $(INSTALL_LIB_DIR)/{} \;
 
-$(TARGET): $(OBJ)
+.PHONY: force-link
+$(TARGET): $(OBJ) force-link
 	$(Q)$(CC) $(OBJ) -o $@ $(LDFLAGS) $(LDLIBS)
 
-$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
+$(BUILD_DIR)/%.o: %.c
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(CC) $(CFLAGS) -c $< -o $@
 
@@ -166,7 +179,7 @@ test: dev
 			skipped=$$((skipped+1)); \
 			continue; \
 		fi; \
-		if echo "$$output" | grep -q "passed"; then \
+		if [ $$rc -eq 0 ] && echo "$$output" | grep -q "passed" && ! echo "$$output" | grep -q "Runtime Error\|FAIL"; then \
 			printf "  \033[32mPASS\033[0m  %s\n" "$$name"; \
 			passed=$$((passed+1)); \
 		elif [ $$rc -ne 0 ] || echo "$$output" | grep -q "Runtime Error\|FAIL"; then \
@@ -192,6 +205,19 @@ uninstall:
 	$(Q)rm -f $(BINDIR)/$(TARGET)
 
 clean:
-	$(Q)rm -rf $(BUILD_DIR) $(TARGET)
+	$(Q)rm -rf $(BUILD_DIR) build build-extras $(foreach variant,debug release profile,build-$(variant) build-extras-$(variant)) $(TARGET)
 
 -include $(OBJ:.o=.d)
+
+# Native services are opt-in to keep the core build dependency-free beyond libffi.
+ifeq ($(EXTRAS),1)
+  BASE_FLAGS += -DARC_EXTRAS -Ivendor/tomlc17
+  EXTRA_LIBS ?= -lcurl -lsqlite3 -larchive -ljson-c -lpcre2-8 -lz
+  override LDLIBS += $(EXTRA_LIBS)
+endif
+
+.PHONY: test-extras
+test-extras:
+	$(MAKE) dev EXTRAS=1
+	$(CC) -std=c17 -Wall -Wextra tests/extras/run.c -o build-extras/services-test
+	./build-extras/services-test

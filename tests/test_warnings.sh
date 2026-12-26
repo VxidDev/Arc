@@ -11,7 +11,7 @@ check_warning() {
   local code="$2"
   local expected="$3"
 
-  tmpfile=$(mktemp /tmp/test_warn_XXXXXX.arc)
+  tmpfile=$(mktemp "${TMPDIR:-/tmp}/test_warn_XXXXXX.arc")
   printf '%s\n' "$code" > "$tmpfile"
   output=$($ARC "$tmpfile" 2>&1)
   rc=$?
@@ -33,7 +33,7 @@ check_no_warning() {
   local code="$2"
   local not_expected="$3"
 
-  tmpfile=$(mktemp /tmp/test_warn_XXXXXX.arc)
+  tmpfile=$(mktemp "${TMPDIR:-/tmp}/test_warn_XXXXXX.arc")
   printf '%s\n' "$code" > "$tmpfile"
   output=$($ARC "$tmpfile" 2>&1)
   rc=$?

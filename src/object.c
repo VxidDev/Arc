@@ -13,6 +13,20 @@
 #include "../include/mempool.h"
 
 const NativeModuleEntry* stdlibModules[] = {
+  &(NativeModuleEntry){ "__core", initCoreModule },
+  &(NativeModuleEntry){ "__platform", initPlatformModule },
+#ifdef ARC_EXTRAS
+  &(NativeModuleEntry){ "__extras_regex", init_regex },
+  &(NativeModuleEntry){ "__extras_csv", init_csv },
+  &(NativeModuleEntry){ "__extras_base64", init_base64 },
+  &(NativeModuleEntry){ "__extras_uuid", init_uuid },
+  &(NativeModuleEntry){ "__extras_json", init_json },
+  &(NativeModuleEntry){ "__extras_toml", init_toml },
+  &(NativeModuleEntry){ "__extras_sqlite", init_sqlite },
+  &(NativeModuleEntry){ "__extras_process", init_process },
+  &(NativeModuleEntry){ "__extras_http", init_http },
+  &(NativeModuleEntry){ "__extras_compression", init_compression },
+#endif
   &(NativeModuleEntry){ "__sys", initSysModule }, 
   &(NativeModuleEntry){ "__time", initTimeModule },
   

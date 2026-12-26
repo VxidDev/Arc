@@ -73,6 +73,7 @@ typedef struct List {
   Object base;
   Object** objects;
   uint64_t size, capacity;
+  bool isMapping;  // Preserve object vs array for structured data codecs.
 } List;
 
 typedef struct Function {
