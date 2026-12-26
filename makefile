@@ -2,6 +2,13 @@ CC = gcc
 
 SRC_DIR = src
 BUILD_DIR = build
+ifneq (,$(filter debug debug-install,$(MAKECMDGOALS)))
+  BUILD_DIR := $(BUILD_DIR)-debug
+else ifneq (,$(filter release release-install install,$(MAKECMDGOALS)))
+  BUILD_DIR := $(BUILD_DIR)-release
+else ifneq (,$(filter profile,$(MAKECMDGOALS)))
+  BUILD_DIR := $(BUILD_DIR)-profile
+endif
 TARGET = arc
 
 PREFIX ?= /usr
@@ -92,33 +99,33 @@ all: dev
 
 dev: CFLAGS = $(CFLAGS_DEV) $(EXTRA_CFLAGS)
 dev: LDFLAGS = $(LDFLAGS_DEV) $(EXTRA_LDFLAGS)
-dev: $(TARGET)
+dev: $(TARGET) extensions
 
 profile: CFLAGS = $(CFLAGS_PROFILE) $(EXTRA_CFLAGS)
 profile: LDFLAGS = $(LDFLAGS_PROFILE) $(EXTRA_LDFLAGS)
-profile: $(TARGET)
+profile: $(TARGET) extensions
 
 debug: CFLAGS = $(CFLAGS_DEBUG) $(EXTRA_CFLAGS)
 debug: LDFLAGS = $(LDFLAGS_DEBUG) $(EXTRA_LDFLAGS)
-debug: $(TARGET)
+debug: $(TARGET) extensions
 
 release: CFLAGS = $(CFLAGS_RELEASE) $(EXTRA_CFLAGS)
 release: LDFLAGS = $(LDFLAGS_RELEASE) $(EXTRA_LDFLAGS)
-release: $(TARGET)
+release: $(TARGET) extensions
 
 $(CLIB_SRC_DIR)/%/build/libarc%.so:
 	$(Q)$(MAKE) -C $(CLIB_SRC_DIR)/$*
 
 release-libs: CFLAGS = $(CFLAGS_RELEASE)
-release-libs: $(CLIB_TARGETS)
+release-libs: $(CLIB_TARGETS) extensions
 
 debug-libs: CFLAGS = $(CFLAGS_DEBUG)
-debug-libs: $(CLIB_TARGETS)
+debug-libs: $(CLIB_TARGETS) extensions
 
 dev-libs: CFLAGS = $(CFLAGS_DEV)
-dev-libs: $(CLIB_TARGETS)
+dev-libs: $(CLIB_TARGETS) extensions
 
-install-libs:
+install-libs: install-extensions
 	$(ECHO) "Installing Arc standard library..."
 	$(Q)install -d $(INSTALL_LIB_DIR)/clib
 	
@@ -135,7 +142,8 @@ install-libs:
 	
 	$(Q)find stdlib -name "*.arc" -exec install -Dm644 {} $(INSTALL_LIB_DIR)/{} \;
 
-$(TARGET): $(OBJ)
+.PHONY: force-link
+$(TARGET): $(OBJ) force-link
 	$(Q)$(CC) $(OBJ) -o $@ $(LDFLAGS) $(LDLIBS)
 
 $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
@@ -166,7 +174,7 @@ test: dev
 			skipped=$$((skipped+1)); \
 			continue; \
 		fi; \
-		if echo "$$output" | grep -q "passed"; then \
+		if [ $$rc -eq 0 ] && echo "$$output" | grep -q "passed" && ! echo "$$output" | grep -q "Runtime Error\|FAIL"; then \
 			printf "  \033[32mPASS\033[0m  %s\n" "$$name"; \
 			passed=$$((passed+1)); \
 		elif [ $$rc -ne 0 ] || echo "$$output" | grep -q "Runtime Error\|FAIL"; then \
@@ -191,7 +199,16 @@ install: release-install
 uninstall:
 	$(Q)rm -f $(BINDIR)/$(TARGET)
 
-clean:
-	$(Q)rm -rf $(BUILD_DIR) $(TARGET)
+clean: clean-extensions
+	$(Q)rm -rf $(BUILD_DIR) build build-extras $(foreach variant,debug release profile,build-$(variant) build-extras-$(variant)) $(TARGET)
 
 -include $(OBJ:.o=.d)
+
+include stdlib/clib/extensions/modules.mk
+
+.PHONY: test-extras
+test-extras:
+	$(MAKE) dev EXTRAS=1 ARC_LIB_DIR="$(CURDIR)" -B
+	$(Q)mkdir -p build-extras
+	$(CC) -std=c17 -Wall -Wextra tests/extras/run.c -o build-extras/services-test
+	./build-extras/services-test
