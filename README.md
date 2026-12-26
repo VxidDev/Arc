@@ -16,7 +16,7 @@ If you are new, read the docs in this order:
 
 Standard library: [I/O](docs/stdlib/io.md) | [Types](docs/stdlib/typing.md) | [Properties](docs/stdlib/properties.md) | [String](docs/stdlib/string.md) | [List](docs/stdlib/list.md) | [Sys/Time](docs/stdlib/sys.md) | [Math](docs/stdlib/math.md) | [Assert](docs/stdlib/assert.md) | [JSON](docs/stdlib/json.md) | [Net](docs/stdlib/net.md) | [Mixer](docs/stdlib/mixer.md) | [UI](docs/stdlib/ui.md)
 
-[Extended standard library](docs/stdlib/extensions.md) covers collections, functional helpers, strings, files, paths, time, CLI tools and tests. Build with `make dev EXTRAS=1` for JSON codecs, HTTP, SQLite, TOML, regex, CSV, Base64, UUID, processes and archives (native C libraries, see build instructions).
+[Extended standard library](docs/stdlib/extensions.md) covers collections, functional helpers, strings, files, paths, time, CLI tools and tests. The Arc wrappers load shared libraries through `__c_tools`. Run `make extensions EXTRAS=1` for JSON codecs, HTTP, SQLite, TOML, regex, CSV, Base64, UUID, processes and archives (native C libraries, see build instructions).
 
 ## What Arc Gives You
 

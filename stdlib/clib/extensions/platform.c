@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
-#include "../../include/builtIns/register.h"
+#include "utils.h"
+#include <string.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <time.h>
@@ -17,7 +18,7 @@
 
 #define FAIL(s) ((Object*)initProgramError(s))
 #define TEXT(i) (((String*)args[i])->value)
-#define FN(name) static Object *name(Object **args, size_t count)
+#define FN(name) Object *arcstd_##name(Object **args, size_t count)
 #define CHECK_TEXT(n) do { \
   (void)count; \
   for (size_t i = 0; i < (n); i++) \
@@ -207,24 +208,3 @@ FN(parseTime) {
   return (Object*)initInt(t);
 }
 #endif
-
-void initPlatformModule(SymbolTable *table) {
-  registerBuiltin(table, "get_pid", pid, 0);
-  registerBuiltin(table, "get_cwd", cwd, 0);
-  registerBuiltin(table, "set_cwd", changeDir, 1);
-  registerBuiltin(table, "setenv", setEnv, 2);
-  registerBuiltin(table, "mkdir", makeDir, 1);
-  registerBuiltin(table, "move", moveFile, 2);
-  registerBuiltin(table, "_file_kind", fileKind, 1);
-  registerBuiltin(table, "file_size", fileSize, 1);
-  registerBuiltin(table, "read_text", readText, 1);
-  registerBuiltin(table, "write_text", overwrite, 2);
-  registerBuiltin(table, "append_text", appendText, 2);
-  registerBuiltin(table, "timestamp", timestamp, 0);
-  registerBuiltin(table, "format_time", formatTime, 2);
-#ifndef _WIN32
-  registerBuiltin(table, "parse_time", parseTime, 2);
-  registerBuiltin(table, "copy", copyPath, 2);
-  registerBuiltin(table, "list_dir", listDir, 1);
-#endif
-}

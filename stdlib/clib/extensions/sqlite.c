@@ -94,9 +94,3 @@ done:
   if (error) { freeObject(OBJ(rows)); return error; }
   return OBJ(rows);
 }
-
-void init_sqlite(SymbolTable *table) {
-  BIND("sqlite_open", openDb, 1);
-  BIND("sqlite_query", query, 3);
-  BIND("sqlite_close", closeDb, 1);
-}

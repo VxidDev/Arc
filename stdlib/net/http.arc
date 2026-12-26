@@ -1,4 +1,7 @@
-import "__extras_http"
+import "@stdlib/clib/load.arc"
+
+var _arcstd_http = _arcstd_open("http")
+var http_request = dl_sym(_arcstd_http, "arcstd_request", 3, false)
 
 class HttpResponse
   var status = 0

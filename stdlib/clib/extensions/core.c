@@ -1,11 +1,12 @@
-#include "../../include/builtIns/register.h"
-#include "../../include/builtIns/random.h"
+#include "utils.h"
+#include <string.h>
+#include "builtIns/random.h"
 #include <stdlib.h>
 
 #define ERROR(msg) ((Object*)initProgramError(msg))
 #define STR(i) ((String*)args[i])
 #define INT(k) (((Number*)args[k])->as.i)
-#define NATIVE(name) static Object *name(Object **args, size_t count)
+#define NATIVE(name) Object *arcstd_##name(Object **args, size_t count)
 
 static Object *checkStrings(Object **args, size_t n) {
   for (size_t i = 0; i < n; i++)
@@ -167,20 +168,4 @@ NATIVE(pathJoin) {
   String *out = initString(path, used);
   free(path);
   return (Object*)out;
-}
-
-void initCoreModule(SymbolTable *table) {
-  NativeFunction *fn = initNativeFunction("path_join", pathJoin, 1, true);
-  setTable(table, internIdentifier("path_join", 9), VAL_OBJ((Object*)fn));
-  freeObject((Object*)fn);
-  registerBuiltin(table, "substring", slice, 3);
-  registerBuiltin(table, "upper", upper, 1);
-  registerBuiltin(table, "lower", lower, 1);
-  registerBuiltin(table, "trim", trim, 1);
-  registerBuiltin(table, "string_compare", compareStrings, 2);
-  registerBuiltin(table, "string_index", search, 2);
-  registerBuiltin(table, "replace", replace, 3);
-  registerBuiltin(table, "join", join, 2);
-  registerBuiltin(table, "_bucket_index", bucketIndex, 2);
-  registerBuiltin(table, "seed", seed, 1);
 }

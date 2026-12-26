@@ -141,13 +141,3 @@ fail:
   free(b.data);
   return FAIL("Expected rows of strings with at most 32 MiB of CSV output.");
 }
-
-void init_csv(SymbolTable *table) {
-  BIND("csv_parse", parseCsv, 1);
-  BIND("csv_stringify", writeCsv, 1);
-}
-void init_base64(SymbolTable *table) {
-  BIND("base64_encode", encode64, 1);
-  BIND("base64_decode", decode64, 1);
-}
-void init_uuid(SymbolTable *table) { BIND("uuid4", uuid4, 0); }

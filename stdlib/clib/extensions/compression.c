@@ -118,11 +118,3 @@ done:
 }
 FN(zipNames) { return readZip(args, true); }
 FN(zipRead) { return readZip(args, false); }
-
-void init_compression(SymbolTable *table) {
-  BIND("gzip_write", gzipWrite, 2);
-  BIND("gzip_read", gzipRead, 1);
-  BIND("zip_write", zipWrite, 2);
-  BIND("zip_read", zipRead, 2);
-  BIND("zip_names", zipNames, 1);
-}

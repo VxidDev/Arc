@@ -1,7 +1,7 @@
 CC = gcc
 
 SRC_DIR = src
-BUILD_DIR = build$(if $(filter 1,$(EXTRAS)),-extras)
+BUILD_DIR = build
 ifneq (,$(filter debug debug-install,$(MAKECMDGOALS)))
   BUILD_DIR := $(BUILD_DIR)-debug
 else ifneq (,$(filter release release-install install,$(MAKECMDGOALS)))
@@ -23,12 +23,7 @@ endif
 CLIB_SRC_DIR = stdlib/clib
 
 C_SRC = $(shell find $(SRC_DIR) -name '*.c')
-ifeq ($(EXTRAS),1)
-  C_SRC += vendor/tomlc17/tomlc17.c
-else
-  C_SRC := $(filter-out src/extras/%,$(C_SRC))
-endif
-OBJ = $(patsubst %.c,$(BUILD_DIR)/%.o,$(C_SRC))
+OBJ = $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(C_SRC))
 
 LDLIBS = -lm -lffi
 
@@ -104,33 +99,33 @@ all: dev
 
 dev: CFLAGS = $(CFLAGS_DEV) $(EXTRA_CFLAGS)
 dev: LDFLAGS = $(LDFLAGS_DEV) $(EXTRA_LDFLAGS)
-dev: $(TARGET)
+dev: $(TARGET) extensions
 
 profile: CFLAGS = $(CFLAGS_PROFILE) $(EXTRA_CFLAGS)
 profile: LDFLAGS = $(LDFLAGS_PROFILE) $(EXTRA_LDFLAGS)
-profile: $(TARGET)
+profile: $(TARGET) extensions
 
 debug: CFLAGS = $(CFLAGS_DEBUG) $(EXTRA_CFLAGS)
 debug: LDFLAGS = $(LDFLAGS_DEBUG) $(EXTRA_LDFLAGS)
-debug: $(TARGET)
+debug: $(TARGET) extensions
 
 release: CFLAGS = $(CFLAGS_RELEASE) $(EXTRA_CFLAGS)
 release: LDFLAGS = $(LDFLAGS_RELEASE) $(EXTRA_LDFLAGS)
-release: $(TARGET)
+release: $(TARGET) extensions
 
 $(CLIB_SRC_DIR)/%/build/libarc%.so:
 	$(Q)$(MAKE) -C $(CLIB_SRC_DIR)/$*
 
 release-libs: CFLAGS = $(CFLAGS_RELEASE)
-release-libs: $(CLIB_TARGETS)
+release-libs: $(CLIB_TARGETS) extensions
 
 debug-libs: CFLAGS = $(CFLAGS_DEBUG)
-debug-libs: $(CLIB_TARGETS)
+debug-libs: $(CLIB_TARGETS) extensions
 
 dev-libs: CFLAGS = $(CFLAGS_DEV)
-dev-libs: $(CLIB_TARGETS)
+dev-libs: $(CLIB_TARGETS) extensions
 
-install-libs:
+install-libs: install-extensions
 	$(ECHO) "Installing Arc standard library..."
 	$(Q)install -d $(INSTALL_LIB_DIR)/clib
 	
@@ -151,7 +146,7 @@ install-libs:
 $(TARGET): $(OBJ) force-link
 	$(Q)$(CC) $(OBJ) -o $@ $(LDFLAGS) $(LDLIBS)
 
-$(BUILD_DIR)/%.o: %.c
+$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(CC) $(CFLAGS) -c $< -o $@
 
@@ -204,20 +199,16 @@ install: release-install
 uninstall:
 	$(Q)rm -f $(BINDIR)/$(TARGET)
 
-clean:
+clean: clean-extensions
 	$(Q)rm -rf $(BUILD_DIR) build build-extras $(foreach variant,debug release profile,build-$(variant) build-extras-$(variant)) $(TARGET)
 
 -include $(OBJ:.o=.d)
 
-# Native services are opt-in to keep the core build dependency-free beyond libffi.
-ifeq ($(EXTRAS),1)
-  BASE_FLAGS += -DARC_EXTRAS -Ivendor/tomlc17
-  EXTRA_LIBS ?= -lcurl -lsqlite3 -larchive -ljson-c -lpcre2-8 -lz
-  override LDLIBS += $(EXTRA_LIBS)
-endif
+include stdlib/clib/extensions/modules.mk
 
 .PHONY: test-extras
 test-extras:
-	$(MAKE) dev EXTRAS=1
+	$(MAKE) dev EXTRAS=1 ARC_LIB_DIR="$(CURDIR)" -B
+	$(Q)mkdir -p build-extras
 	$(CC) -std=c17 -Wall -Wextra tests/extras/run.c -o build-extras/services-test
 	./build-extras/services-test

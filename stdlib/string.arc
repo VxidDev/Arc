@@ -1,4 +1,14 @@
-import "__core"
+import "@stdlib/clib/load.arc"
+
+var _arcstd_core = _arcstd_open("core")
+var substring = dl_sym(_arcstd_core, "arcstd_slice", 3, false)
+var upper = dl_sym(_arcstd_core, "arcstd_upper", 1, false)
+var lower = dl_sym(_arcstd_core, "arcstd_lower", 1, false)
+var trim = dl_sym(_arcstd_core, "arcstd_trim", 1, false)
+var string_compare = dl_sym(_arcstd_core, "arcstd_compareStrings", 2, false)
+var string_index = dl_sym(_arcstd_core, "arcstd_search", 2, false)
+var replace = dl_sym(_arcstd_core, "arcstd_replace", 3, false)
+var join = dl_sym(_arcstd_core, "arcstd_join", 2, false)
 
 fn starts_with(text, prefix) then
   return string_index(text, prefix) == 0

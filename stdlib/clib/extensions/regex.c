@@ -61,9 +61,3 @@ done:
 FN(matches) { return regex(args, 0); }
 FN(findAll) { return regex(args, 1); }
 FN(substitute) { return regex(args, 2); }
-
-void init_regex(SymbolTable *table) {
-  BIND("regex_match", matches, 2);
-  BIND("regex_find_all", findAll, 2);
-  BIND("regex_replace", substitute, 3);
-}

@@ -1,5 +1,7 @@
 import "../string.arc"
 
+var path_join = dl_sym(_arcstd_core, "arcstd_pathJoin", 1, true)
+
 fn path_normalize(path) then
   var absolute = starts_with(path, "/")
   var parts = []

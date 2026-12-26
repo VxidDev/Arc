@@ -105,5 +105,3 @@ FN(runProcess) {
   int code = WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
   return triple(OBJ(initInt(code)), finish(output), finish(output+1));
 }
-
-void init_process(SymbolTable *table) { BIND("process_run", runProcess, 2); }

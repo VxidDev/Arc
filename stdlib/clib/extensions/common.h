@@ -1,10 +1,11 @@
 #pragma once
-#include "builtIns/register.h"
+#include "object.h"
+#include <string.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <stdint.h>
 
-#define FN(name) static Object *name(Object **args, size_t count __attribute__((unused)))
+#define FN(name) Object *arcstd_##name(Object **args, size_t count __attribute__((unused)))
 #define OBJ(p) ((Object*)(p))
 #define FAIL(msg) OBJ(initProgramError((char*)(msg)))
 #define STR(p) ((String*)(p))
@@ -12,7 +13,6 @@
 #define DATA(i) STR(args[i])->value
 #define LEN(i) STR(args[i])->len
 #define REQUIRE(ok,msg) do { if (!(ok)) return FAIL(msg); } while (0)
-#define BIND(name, fn, n) registerBuiltin(table, name, fn, n)
 #define LIMIT (32u * 1024 * 1024)
 
 static inline bool textArg(Object *o) {

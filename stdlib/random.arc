@@ -1,6 +1,8 @@
 import "__random"
 import "./list.arc"
 
+var seed = dl_sym(_arcstd_core, "arcstd_seed", 1, false)
+
 fn choice(items) then
   return items[randint(len_of(items))]
 end

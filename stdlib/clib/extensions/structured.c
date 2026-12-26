@@ -1,4 +1,5 @@
 #include "common.h"
+#include "symbol-table.h"
 #include <json-c/json_tokener.h>
 #include <json-c/json_object_iterator.h>
 #include <math.h>
@@ -16,7 +17,18 @@ static Object *pair(const char *key, size_t n, Object *value) {
   return OBJ(p);
 }
 
-static Object *decode(json_object *j) {
+// Use Arc's JSONMap for objects, including empty tables. Arrays remain plain lists.
+static Object *mapping(Class *klass, List *pairs) {
+  Instance *map = initInstance(klass, NULL);
+  if (map) {
+    setTableLocal(map->fields, internIdentifier("kv_pairs", 8), VAL_OBJ(OBJ(pairs)));
+    setTableLocal(map->fields, internIdentifier("length", 6), VAL_INT(pairs->size));
+  }
+  freeObject(OBJ(pairs));
+  return OBJ(map);
+}
+
+static Object *decode(json_object *j, Class *klass) {
   List *result;
   switch (json_object_get_type(j)) {
     case json_type_null: return initNull();
@@ -32,19 +44,18 @@ static Object *decode(json_object *j) {
     case json_type_array:
       result = array();
       for (size_t i = 0; i < json_object_array_length(j); i++)
-        if (!push(result, decode(json_object_array_get_idx(j,i)))) goto failed;
+        if (!push(result, decode(json_object_array_get_idx(j,i), klass))) goto failed;
       return OBJ(result);
     case json_type_object: {
       result = array();
       if (!result) return NULL;
-      result->isMapping = true;
       struct json_object_iterator it = json_object_iter_begin(j), end = json_object_iter_end(j);
       for (; !json_object_iter_equal(&it,&end); json_object_iter_next(&it)) {
         const char *key = json_object_iter_peek_name(&it);
-        Object *value = decode(json_object_iter_peek_value(&it));
+        Object *value = decode(json_object_iter_peek_value(&it), klass);
         if (!push(result, pair(key, strlen(key), value))) goto failed;
       }
-      return OBJ(result);
+      return mapping(klass, result);
     }
     default: return NULL;
   }
@@ -54,6 +65,7 @@ failed:
 }
 
 FN(parseJson) {
+  REQUIRE(args[1]->type == OBJ_CLASS, "Expected map class.");
   REQUIRE(textArg(args[0]) && LEN(0) < INT_MAX, "Expected JSON text.");
   struct json_tokener *tok = json_tokener_new_ex(100);
   if (!tok) return NULL;
@@ -61,7 +73,7 @@ FN(parseJson) {
   json_object *j = json_tokener_parse_ex(tok, DATA(0), LEN(0)+1);
   enum json_tokener_error err = json_tokener_get_error(tok);
   json_tokener_free(tok);
-  Object *result = err == json_tokener_success ? decode(j) : FAIL(json_tokener_error_desc(err));
+  Object *result = err == json_tokener_success ? decode(j, (Class*)args[1]) : FAIL(json_tokener_error_desc(err));
   json_object_put(j);
   return result ? result : FAIL("JSON value out of range.");
 }
@@ -71,11 +83,11 @@ static bool validPair(Object *p) {
 }
 
 FN(makeObject) {
+  REQUIRE(args[1]->type == OBJ_CLASS, "Expected map class.");
   REQUIRE(args[0]->type == OBJ_LIST, "Expected list of pairs.");
   List *input = LIST(args[0]);
   List *out = array();
   if (!out) return NULL;
-  out->isMapping = true;
   for (size_t i = 0; i < input->size; i++) {
     Object *p = input->objects[i];
     if (!validPair(p) || !push(out, copyObject(p))) {
@@ -83,7 +95,7 @@ FN(makeObject) {
       return FAIL("Expected key/value pairs with string keys.");
     }
   }
-  return OBJ(out);
+  return mapping((Class*)args[1], out);
 }
 
 static bool encode(Object *v, json_object **out, int depth) {
@@ -103,14 +115,23 @@ static bool encode(Object *v, json_object **out, int depth) {
       if (STR(v)->len > INT_MAX) return false;
       *out = json_object_new_string_len(STR(v)->value, STR(v)->len);
       break;
+    case OBJ_INSTANCE:
     case OBJ_LIST: {
+      bool isMap = v->type == OBJ_INSTANCE;
+      if (isMap) {
+        Instance *map = (Instance*)v;
+        if (strcmp(map->klass->name, "JSONMap")) return false;
+        Value pairs = getTableLocal(map->fields, internIdentifier("kv_pairs", 8));
+        if (!IS_OBJ(pairs) || AS_OBJ(pairs)->type != OBJ_LIST) return false;
+        v = AS_OBJ(pairs);
+      }
       List *l = LIST(v);
-      json_object *container = l->isMapping ? json_object_new_object() : json_object_new_array();
+      json_object *container = isMap ? json_object_new_object() : json_object_new_array();
       if (!container) return false;
       for (size_t i = 0; i < l->size; i++) {
         Object *item = l->objects[i];
         char *key = NULL;
-        if (l->isMapping) {
+        if (isMap) {
           if (!validPair(item)) { json_object_put(container); return false; }
           key = STR(LIST(item)->objects[0])->value;
           item = LIST(item)->objects[1];
@@ -161,7 +182,7 @@ static Object *tomlDate(toml_datum_t d) {
   return str(s);
 }
 
-static Object *convertToml(toml_datum_t d, int depth) {
+static Object *convertToml(toml_datum_t d, int depth, Class *klass) {
   if (depth > 100) return NULL;
   switch (d.type) {
     case TOML_STRING: return strn(d.u.str.ptr, d.u.str.len);
@@ -173,30 +194,24 @@ static Object *convertToml(toml_datum_t d, int depth) {
     case TOML_TABLE: case TOML_ARRAY: {
       List *list = array();
       if (!list) return NULL;
-      list->isMapping = d.type == TOML_TABLE;
-      int n = list->isMapping ? d.u.tab.size : d.u.arr.size;
+      bool isMap = d.type == TOML_TABLE;
+      int n = isMap ? d.u.tab.size : d.u.arr.size;
       for (int i = 0; i < n; i++) {
-        Object *v = convertToml(list->isMapping ? d.u.tab.value[i] : d.u.arr.elem[i], depth+1);
-        if (list->isMapping) v = pair(d.u.tab.key[i], d.u.tab.len[i], v);
+        Object *v = convertToml(isMap ? d.u.tab.value[i] : d.u.arr.elem[i], depth+1, klass);
+        if (isMap) v = pair(d.u.tab.key[i], d.u.tab.len[i], v);
         if (!push(list,v)) { freeObject(OBJ(list)); return NULL; }
       }
-      return OBJ(list);
+      return isMap ? mapping(klass, list) : OBJ(list);
     }
     default: return NULL;
   }
 }
 
 FN(parseToml) {
+  REQUIRE(args[1]->type == OBJ_CLASS, "Expected map class.");
   REQUIRE(textArg(args[0]) && LEN(0) < INT_MAX, "Expected TOML text.");
   toml_result_t result = toml_parse(DATA(0), LEN(0));
-  Object *out = result.ok ? convertToml(result.toptab,0) : FAIL(result.errmsg);
+  Object *out = result.ok ? convertToml(result.toptab,0,(Class*)args[1]) : FAIL(result.errmsg);
   toml_free(result);
   return out ? out : FAIL("TOML nesting too deep.");
 }
-
-void init_json(SymbolTable *table) {
-  BIND("json_parse", parseJson, 1);
-  BIND("json_stringify", writeJson, 1);
-  BIND("json_object", makeObject, 1);
-}
-void init_toml(SymbolTable *table) { BIND("toml_parse", parseToml, 1); }

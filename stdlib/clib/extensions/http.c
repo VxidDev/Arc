@@ -72,5 +72,3 @@ done:
   }
   return triple(OBJ(initInt(status)), finish(&body), OBJ(headers));
 }
-
-void init_http(SymbolTable *table) { BIND("http_request", request, 3); }

@@ -1,5 +1,7 @@
 import "../list.arc"
 
+var _bucket_index = dl_sym(_arcstd_core, "arcstd_bucketIndex", 2, false)
+
 class Map
   var buckets = [[], [], [], [], [], [], [], []]
   var size = 0

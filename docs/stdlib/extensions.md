@@ -9,6 +9,12 @@ make dev ARC_LIB_DIR="$PWD"
 
 The example lowercases words, counts them with a hash table, then prints sorted keys. It should print `arc 2` and `vm 1`. Rebuild with clean objects after changing the library directory or compiler flags.
 
+## Loading native modules
+
+The interpreter and its built-in module table are unchanged. The Arc wrappers import `@stdlib/clib/load.arc`, which uses `__c_tools` to open libraries under `stdlib_path() + "/clib"`. Each wrapper binds its own symbols with `dl_sym`. Handles stay open for the lifetime of the process because functions and SQLite cleanup callbacks can outlive an import.
+
+The default build produces separate core and platform libraries. With an existing Arc executable built with C tools and exported symbols, run `make extensions EXTRAS=1` to build all nine libraries without relinking Arc on Linux. For one module, use e.g. `make clib/libarcstd_sqlite.so`. Run `make install-extensions EXTRAS=1` to install just the shared libraries, or use `make install-libs EXTRAS=1` to install the Arc wrappers too. As with other native libraries, rebuild the modules after changes to the Arc object ABI.
+
 ## Collections and transformations
 
 Import paths below are relative to `@stdlib/`. Arc methods take an explicit receiver.
@@ -89,11 +95,11 @@ print(json_stringify(json_object([["rows", rows]])))
 
 | Module | API and behavior |
 | --- | --- |
-| `json.arc` | `json_parse(text)`, `json_stringify(value)`, `json_object(pairs)`, `json_has(pairs,key)`, `json_keys(pairs)`, `json_get_value(pairs,key)`. Parsed objects use marked key/value lists, including empty objects. Plain lists encode as arrays. Wrap manually built pairs with `json_object`. Arc scalar booleans become 0/1. Unmodified nested JSON booleans retain their type. Integers must fit int64. |
+| `json.arc` | `json_parse(text)`, `json_stringify(value)`, `json_object(pairs)`, `json_has(pairs,key)`, `json_keys(pairs)`, `json_get_value(pairs,key)`. Parsed objects use the existing `JSONMap` class. Read the underlying list through `obj.kv_pairs`. Key helpers also accept legacy pair lists. Plain lists encode as arrays. Wrap manually built pairs with `json_object`. Arc scalar booleans become 0/1. Unmodified nested JSON booleans retain their type. Integers must fit int64. |
 | `net/http.arc` | `http_get(url)`, `http_post(url, text)`, `http(method, url, body)` return `status`, raw `body` and `headers` as pairs. HTTP error codes are responses. Transport errors raise. Uses libcurl with redirects disabled, a 15-second request timeout and a 32 MiB body limit. Existing `net/net.arc` remains independent. |
 | `regex.arc` | `regex_match(pattern,text)` searches anywhere. `regex_find_all(pattern,text)` returns complete matches. `regex_replace(pattern,replacement,text)` uses PCRE2 in UTF mode. Use `$1` to insert the first captured group. |
 | `csv.arc` | `csv_parse(text)` and `csv_stringify(rows)` use comma-separated rows of strings with quoting and embedded line breaks. |
-| `toml.arc` | `toml_parse(text)` returns marked pairs, with dates and times as ISO strings. |
+| `toml.arc` | `toml_parse(text)` returns a `JSONMap`, with dates and times as ISO strings. |
 | `base64.arc`, `uuid.arc` | `base64_encode(text)`, `base64_decode(encoded)` for UTF-8 text. `uuid4()` returns a random UUID string. |
 | `sqlite.arc` | `sqlite_open(path)`, `sqlite_query(db, sql, params)`, `sqlite_close(db)`. Each call executes one statement with bound parameters. SQLite autocommits outside explicit transactions. Returns rows as lists. Convert BLOB columns to text in SQL. |
 | `process.arc` | `process_run([program, arg, ...], timeout_seconds)` returns `[exit_code, stdout, stderr]`. No implicit shell. Captures up to 32 MiB per stream. A timeout terminates the process group and raises an error. |

@@ -1,4 +1,4 @@
-import "__platform"
+import "@stdlib/clib/platform.arc"
 import "../string.arc"
 
 fn read_lines(path) then

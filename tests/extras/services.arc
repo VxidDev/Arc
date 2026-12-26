@@ -37,6 +37,8 @@ var config = toml_parse("[user]\nactive = true\nscores = [1,2]\ndate = 2024-02-2
 assert_true(json_get_value(json_get_value(config, "user"), "date") == "2024-02-29", "date")
 var raw = "{\"a\":[true,false,{},[],null,1.5],\"b\":null}"
 var data = json_parse(raw)
+assert_true(typeof(data) == "JSONMap" and len_of(data.kv_pairs) == 2, "Arc JSONMap")
+assert_true(json_has([["legacy", null]], "legacy"), "legacy pairs")
 assert_true(json_stringify(data) == raw, "JSON round trip")
 assert_true(json_has(data, "b") and not json_has(data, "c"), "null key")
 assert_true(json_keys(data)[0] == "a", "keys")
