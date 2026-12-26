@@ -1,6 +1,6 @@
 # Bytecode Reference - What the VM Runs
 
-Bytecode is defined in `include/compiler.h` as `OpCode` and implemented in `src/vm.c` as a computed goto table. A `Chunk` holds `code` bytes, a `constants` pool, a `positions` map for errors, and compiler-computed `maxLocals`/`maxStack`. Operands that refer to constants use a 24 bit index `(b1<<16)|(b2<<8)|b3`, jumps use a 16 bit signed offset. Before executing a chunk, the VM checks that the remaining operand stack can hold its `maxStack` and raises `RuntimeError: VM stack overflow.` otherwise; opcodes may therefore `PUSH` without an individual bounds check.
+Bytecode is defined in `include/compiler.h` as `OpCode` and implemented in `src/vm.c` as a computed goto table. A `Chunk` holds `code` bytes, a `constants` pool, a predecoded `constValues` array, a `positions` map for errors, and compiler-computed `maxLocals`/`maxStack`. Operands that refer to constants use a 24 bit index `(b1<<16)|(b2<<8)|b3`, jumps use a 16 bit signed offset. Before executing a chunk, the VM checks that the remaining operand stack can hold its `maxStack` and raises `RuntimeError: VM stack overflow.` otherwise; opcodes may therefore `PUSH` without an individual bounds check.
 
 ## How to Read This
 
@@ -13,7 +13,12 @@ Bytecode is defined in `include/compiler.h` as `OpCode` and implemented in `src/
 **`OP_LOAD_CONST`**
 * Stack: `... -> ..., value`
 * Operands: 24b const index
-* Does: `PUSH(constants[idx])`. If the constant is `NULL` it pushes `VAL_NULL`, if it is an `int` or `float` it pushes `VAL_INT`/`VAL_FLOAT` directly, otherwise it pushes the object. Constants are `isStatic`.
+* Does: `PUSH(constValues[idx])`. Numeric and `NULL` constants are already unboxed into `Value`s by the compiler; other constants are pushed as object references. Constants are `isStatic` and owned by the chunk.
+
+**`OP_LOAD_IMM8`**
+* Stack: `... -> ..., value`
+* Operands: 8b signed immediate
+* Does: `PUSH(VAL_INT((int8_t)imm))`. Used for small integer literals in `[-128, 127]` without a constant-pool entry.
 
 **`OP_LOAD_VAR`**
 * Stack: `... -> ..., value`
@@ -52,6 +57,11 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 * Stack: `..., a, b -> ..., result`
 * Does: `a + b` etc. `OP_DIV` checks `b==0` and raises `ValueError: Division by zero`. `OP_POW` uses `pow(double,double)`. String `+` concatenates via `addString`; string `* int` repeats via `mulString`. Both guard length arithmetic and raise `ValueError` (`String concatenation produced a string that is too large.` / `String repetition produced a string that is too large.`) on overflow or allocation failure. Pointer operands raise `TypeError` for every arithmetic operator.
 
+**`OP_ADD_LOCAL_CONST, OP_SUB_LOCAL_CONST`**
+* Stack: `... -> ..., result`
+* Operands: 8b slot + 8b signed immediate
+* Does: reads `locals[base+slot]` (raising `NameError: Variable used before assignment.` if `UNDEF`), then performs `local + imm` or `local - imm`. The integer fast path avoids boxing and stack operands; non-integers fall back to `doArith` with a copied local and `VAL_INT(imm)`. Always pushes the result.
+
 **`OP_EQ, OP_NE, OP_LT, OP_GT, OP_LTE, OP_GTE`**
 * Stack: `..., a, b -> ..., 0 or 1`
 * Does: numeric compare, null compare (a null `Pointer` equals `null`), pointer address equality for `EQ`/`NE`, or string compare with `len` check then `memcmp`. Pointer ordering (`<`, `>`, `<=`, `>=`) raises `TypeError`. `EQ`/`NE` on otherwise non-string, non-number, non-pointer values returns `false`/`true` without error.
@@ -79,6 +89,11 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 * Operands: 16b offset
 * Does: `if (!isTruthy(POP())) ip += offset; freeValue(cond)`.
 
+**`OP_JUMP_IF_LOCAL_LT_CONST, _GT_, _LTE_, _GTE_, _EQ_, _NE_`**
+* Stack: no stack change
+* Operands: 8b slot + 8b signed immediate + 16b signed offset
+* Does: reads `locals[base+slot]` (raising `NameError` if `UNDEF`), compares the local against `imm` using the named operator, and adds `offset` to `ip` when the comparison is false. The integer fast path compares in place; other types fall back to `doArith` and `isTruthy` before freeing the temporary result. Used by the compiler to fuse simple loop/`if` conditions into one instruction.
+
 **`OP_FOR_PREP`**
 * Stack: `..., iterable -> ..., iterable, length, index`
 * Does: expects `iterable` is `OBJ_LIST` or `OBJ_STRING`, pushes the object back, then `VAL_INT(len)` and `VAL_INT(0)`. Other types, including pointers, raise `TypeError: Object is not iterable`.
@@ -105,9 +120,14 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 * Operands: 8b `N`
 * Does: pops `callee`. If `OBJ_FUNCTION` checks `N==paramCount`, lazy compiles `func->body` if `chunk==NULL`, checks `frameTop`, `localsTop`, and operand stack headroom, saves state, builds a new `CallFrame` with `variables` or `instance->fields`, copies args, zeroes remaining locals to `VAL_UNDEF`, bumps `frameTop`/`localsTop`, and dispatches. If `OBJ_NATIVE_FUNCTION` checks `isVariadic` vs `requiredArgCount`, boxes `Value` args to `Object**` (small buffer `16` or `malloc`), calls `nf->function`, frees all boxed argument references except one when the result is an argument returned unchanged (identity return), and handles `OBJ_ERROR`. If `OBJ_CLASS` frees the arguments, creates an `Instance` via `initInstance`, checks operand stack headroom, `frameTop`, and `localsTop`, and runs its chunk. Any other callee type, including `OBJ_POINTER`, raises `TypeError: Object is not callable.`
 
+**`OP_CALL_SELF`**
+* Stack: `..., arg1..argN -> ..., result`
+* Operands: 8b `N`
+* Does: direct self-recursive call emitted when a function calls itself by its own name and no local shadows that name. The callee is loaded from the current chunk's `selfFunc` pointer instead of being pushed on the stack as a constant. Applies the same function-call checks, frame setup, frame/local/stack headroom checks, and argument-count error as `OP_CALL`'s `OBJ_FUNCTION` path.
+
 **`OP_RETURN`**
-* Stack: `..., result -> ...` (to caller)
-* Does: pops `result`, unwinds one `CallFrame`, frees its locals, restores `localsTop` and `tryStackTop`, handles `instance` vs `variables`, frees `ownsChunk`, pushes `result` to caller or returns `valueToObject(result)`.
+* Stack: `..., result -> ..., result` (in caller)
+* Does: returns the top of stack to the caller without copying it: pops the frame (`localCount` locals are freed, `localsTop`, `tryStackTop`, `variables`, and `ownsChunk` are restored, and the caller's frame/ip/chunk caches are reloaded) and dispatches in the caller with `result` still on the stack. If no caller frame remains, pops `result` and returns `valueToObject(result)`.
 
 **`OP_PROPERTY_ACCESS`**
 * Stack: `..., instance -> ..., value`

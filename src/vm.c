@@ -22,7 +22,8 @@
   uint8_t *ip = frame->ip; \
   SymbolTable* vars = frame->variables; \
   register Value *sp = vm->stack + vm->stackTop; \
-  Object** constants = frame->chunk->constants;
+  Object** constants = frame->chunk->constants; \
+  Value* constValues = frame->chunk->constValues;
 
 #define REFRESH_FRAME() do { \
   frame = &vm->frames[vm->frameTop - 1]; \
@@ -30,6 +31,7 @@
   vars = frame->variables; \
   sp = vm->stack + vm->stackTop; \
   constants = frame->chunk->constants; \
+  constValues = frame->chunk->constValues; \
 } while (0)
 
 #define SAVE_STATE() do { \
@@ -52,6 +54,7 @@ static inline uint32_t _read_const_idx(uint8_t **ipp) {
 }
 
 #define READ_CONST() (constants[_read_const_idx(&ip)])
+#define READ_CONST_VALUE() (constValues[_read_const_idx(&ip)])
 
 static inline int16_t _read_short(uint8_t **ipp) {
   uint16_t v;
@@ -110,6 +113,15 @@ static inline bool isTruthy(Value v) {
     Position _ps, _pe; \
     vmGetPos(frame, &_ps, &_pe); \
     *(vm)->err = initFn(_ps, _pe, (frame)->chunk->filename, msg, (frame)->chunk->sourcetext); \
+  } \
+} while (0)
+
+#define VM_ERR_AT(initFn, msg, at) do { \
+  if (!*vm->err) { \
+    frame->currentInstr = (uint32_t)((at) - frame->chunk->code); \
+    Position _ps, _pe; \
+    vmGetPos(frame, &_ps, &_pe); \
+    *vm->err = initFn(_ps, _pe, frame->chunk->filename, msg, frame->chunk->sourcetext); \
   } \
 } while (0)
 
@@ -415,6 +427,7 @@ Object *vmRun(VM *vm) {
 
   static const void *dispatch[] = {
     [OP_LOAD_CONST] = &&OP_LOAD_CONST,
+    [OP_LOAD_IMM8] = &&OP_LOAD_IMM8,
     [OP_LOAD_VAR] = &&OP_LOAD_VAR,
     [OP_STORE_VAR] = &&OP_STORE_VAR,
     [OP_DECLARE_VAR] = &&OP_DECLARE_VAR,
@@ -423,6 +436,8 @@ Object *vmRun(VM *vm) {
 
     [OP_ADD] = &&OP_ADD,
     [OP_SUB] = &&OP_SUB,
+    [OP_ADD_LOCAL_CONST] = &&OP_ADD_LOCAL_CONST,
+    [OP_SUB_LOCAL_CONST] = &&OP_SUB_LOCAL_CONST,
     [OP_MUL] = &&OP_MUL,
     [OP_DIV] = &&OP_DIV,
     [OP_POW] = &&OP_POW,
@@ -442,6 +457,12 @@ Object *vmRun(VM *vm) {
 
     [OP_JUMP] = &&OP_JUMP,
     [OP_JUMP_IF_FALSE] = &&OP_JUMP_IF_FALSE,
+    [OP_JUMP_IF_LOCAL_LT_CONST] = &&OP_JUMP_IF_LOCAL_LT_CONST,
+    [OP_JUMP_IF_LOCAL_GT_CONST] = &&OP_JUMP_IF_LOCAL_GT_CONST,
+    [OP_JUMP_IF_LOCAL_LTE_CONST] = &&OP_JUMP_IF_LOCAL_LTE_CONST,
+    [OP_JUMP_IF_LOCAL_GTE_CONST] = &&OP_JUMP_IF_LOCAL_GTE_CONST,
+    [OP_JUMP_IF_LOCAL_EQ_CONST] = &&OP_JUMP_IF_LOCAL_EQ_CONST,
+    [OP_JUMP_IF_LOCAL_NE_CONST] = &&OP_JUMP_IF_LOCAL_NE_CONST,
 
     [OP_FOR_PREP] = &&OP_FOR_PREP,
     [OP_FOR_ITER] = &&OP_FOR_ITER,
@@ -452,6 +473,7 @@ Object *vmRun(VM *vm) {
     [OP_INDEX_SET] = &&OP_INDEX_SET,
 
     [OP_CALL] = &&OP_CALL,
+    [OP_CALL_SELF] = &&OP_CALL_SELF,
 
     [OP_TRY_PUSH] = &&OP_TRY_PUSH,
     [OP_TRY_POP] = &&OP_TRY_POP,
@@ -475,21 +497,14 @@ Object *vmRun(VM *vm) {
     DISPATCH();
 
     OP_LOAD_CONST: {
-      Object *c = READ_CONST();
-      
-      if (c->type == OBJ_NULL) {
-        PUSH(VAL_NULL());
-      } else if (c->type == OBJ_NUMBER_INT)
-        PUSH(VAL_INT(((Number*)c)->as.i));
-      else if (c->type == OBJ_NUMBER_FLOAT)
-        PUSH(VAL_FLOAT(((Number*)c)->as.f));
-      else if (c->isStatic)
-        PUSH(VAL_OBJ(c)); // constants are owned by chunk
-      else
-        PUSH(copyValue(objectToValue(c)));
-
+      PUSH(READ_CONST_VALUE());
       DISPATCH();
-    } 
+    }
+
+    OP_LOAD_IMM8: {
+      PUSH(VAL_INT((int64_t)(int8_t)READ_BYTE()));
+      DISPATCH();
+    }
 
     OP_LOAD_VAR: {
       String *name = (String *)READ_CONST();
@@ -651,6 +666,32 @@ Object *vmRun(VM *vm) {
     { Value res = doArith(vm, frame, OP_ENUM, a, b, ip); \
       if (UNLIKELY(*vm->err)) { freeValue(res); HANDLE_ERROR(); } \
       PUSH(res); DISPATCH(); }
+
+  #define LOCAL_CONST_ARITH(LABEL, OP_ENUM, INT_OP) \
+    LABEL: { \
+      uint8_t *instrIp = ip; \
+      uint8_t slot = READ_BYTE(); \
+      int8_t imm = (int8_t)READ_BYTE(); \
+      Value lhs = LOCAL(slot); \
+      if (UNLIKELY(IS_UNDEF(lhs))) { \
+        VM_ERR_AT(initNameError, "Variable used before assignment.", instrIp); \
+        HANDLE_ERROR(); \
+      } \
+      Value res; \
+      if (LIKELY(IS_INT(lhs))) { \
+        res = VAL_INT((int64_t)((uint64_t)AS_INT(lhs) INT_OP (uint64_t)(int64_t)imm)); \
+      } else { \
+        Value a = copyValue(lhs); \
+        Value b = VAL_INT((int64_t)imm); \
+        res = doArith(vm, frame, OP_ENUM, a, b, instrIp); \
+        if (UNLIKELY(*vm->err)) { freeValue(res); HANDLE_ERROR(); } \
+      } \
+      PUSH(res); \
+      DISPATCH(); \
+    }
+
+    LOCAL_CONST_ARITH(OP_ADD_LOCAL_CONST, OP_ADD, +)
+    LOCAL_CONST_ARITH(OP_SUB_LOCAL_CONST, OP_SUB, -)
  
     OP_ADD: {
       Value b = POP(); Value a = POP();
@@ -779,6 +820,39 @@ Object *vmRun(VM *vm) {
       freeValue(cond);
       DISPATCH();
     }
+
+    #define JUMP_LOCAL_CONST_COMPARE(LABEL, OP_ENUM, INT_CMP) \
+      LABEL: { \
+        uint8_t *instrIp = ip; \
+        uint8_t slot = READ_BYTE(); \
+        int8_t imm = (int8_t)READ_BYTE(); \
+        int16_t offset = READ_SHORT(); \
+        Value lhs = LOCAL(slot); \
+        if (UNLIKELY(IS_UNDEF(lhs))) { \
+          VM_ERR_AT(initNameError, "Variable used before assignment.", instrIp); \
+          HANDLE_ERROR(); \
+        } \
+        bool cond; \
+        if (LIKELY(IS_INT(lhs))) { \
+          cond = AS_INT(lhs) INT_CMP (int64_t)imm; \
+        } else { \
+          Value a = copyValue(lhs); \
+          Value b = VAL_INT((int64_t)imm); \
+          Value res = doArith(vm, frame, OP_ENUM, a, b, instrIp); \
+          if (UNLIKELY(*vm->err)) { freeValue(res); HANDLE_ERROR(); } \
+          cond = isTruthy(res); \
+          freeValue(res); \
+        } \
+        if (!cond) ip += offset; \
+        DISPATCH(); \
+      }
+
+    JUMP_LOCAL_CONST_COMPARE(OP_JUMP_IF_LOCAL_LT_CONST, OP_LT, <)
+    JUMP_LOCAL_CONST_COMPARE(OP_JUMP_IF_LOCAL_GT_CONST, OP_GT, >)
+    JUMP_LOCAL_CONST_COMPARE(OP_JUMP_IF_LOCAL_LTE_CONST, OP_LTE, <=)
+    JUMP_LOCAL_CONST_COMPARE(OP_JUMP_IF_LOCAL_GTE_CONST, OP_GTE, >=)
+    JUMP_LOCAL_CONST_COMPARE(OP_JUMP_IF_LOCAL_EQ_CONST, OP_EQ, ==)
+    JUMP_LOCAL_CONST_COMPARE(OP_JUMP_IF_LOCAL_NE_CONST, OP_NE, !=)
 
     OP_FOR_PREP: {
       Value iterVal = POP();
@@ -1036,13 +1110,13 @@ Object *vmRun(VM *vm) {
     OP_CALL: {
       uint8_t argCount = READ_BYTE();
 
-      frame->currentInstr = (uint32_t)(ip - frame->chunk->code - 2);
       Value *args = sp - argCount;
       sp -= argCount;
 
       Value calleeVal = POP();
 
       if (UNLIKELY(!IS_OBJ(calleeVal))) {
+        frame->currentInstr = (uint32_t)(ip - frame->chunk->code - 2);
         VM_ERR(initTypeError, "Object is not callable.");
         freeArgs(args, argCount);
         HANDLE_ERROR();
@@ -1052,6 +1126,54 @@ Object *vmRun(VM *vm) {
 
       if (LIKELY(callee->type == OBJ_FUNCTION)) {
         Function *func = (Function *)callee;
+
+        if (LIKELY(argCount == func->paramCount && func->chunk != NULL &&
+                   vm->frameTop < VM_CALL_STACK_MAX &&
+                   vm->localsTop + (int)func->maxLocals <= VM_LOCALS_MAX &&
+                   (size_t)(sp - vm->stack) + (size_t)func->chunk->maxStack <= (size_t)VM_STACK_MAX)) {
+          int maxLocals = func->maxLocals;
+          int paramCount = (int)func->paramCount;
+          int base = vm->localsTop;
+          CallFrame *newFrame = frame + 1;
+
+          frame->ip = ip;
+
+          newFrame->chunk = func->chunk;
+          newFrame->ip = func->chunk->code;
+          newFrame->variables = vars;
+          newFrame->tryStackTop = vm->tryStackTop;
+          newFrame->localsBase = base;
+          newFrame->localCount = maxLocals;
+          newFrame->currentInstr = 0;
+          newFrame->instance = NULL;
+          newFrame->filename = frame->filename;
+          newFrame->ownsChunk = false;
+
+          if (LIKELY(paramCount == maxLocals && paramCount == 1)) {
+            vm->locals[base] = args[0];
+          } else if (paramCount == maxLocals) {
+            for (int i = 0; i < paramCount; i++)
+              vm->locals[base + i] = args[i];
+          } else {
+            int i = 0;
+            for (; i < paramCount; i++)
+              vm->locals[base + i] = args[i];
+            for (; i < maxLocals; i++)
+              vm->locals[base + i] = VAL_UNDEF();
+          }
+
+          vm->localsTop = base + maxLocals;
+          vm->frameTop++;
+          if (UNLIKELY(!callee->isStatic)) freeValue(calleeVal);
+
+          frame = newFrame;
+          ip = newFrame->ip;
+          constants = newFrame->chunk->constants;
+          constValues = newFrame->chunk->constValues;
+          DISPATCH();
+        }
+
+        frame->currentInstr = (uint32_t)(ip - frame->chunk->code - 2);
 
         if (UNLIKELY(argCount != func->paramCount)) {
           char buf[256];
@@ -1283,6 +1405,98 @@ Object *vmRun(VM *vm) {
       HANDLE_ERROR();
     }
 
+    OP_CALL_SELF: {
+      uint8_t argCount = READ_BYTE();
+      Value *args = sp - argCount;
+      sp -= argCount;
+      Function *func = frame->chunk->selfFunc;
+
+      if (LIKELY(func != NULL &&
+                 argCount == func->paramCount &&
+                 func->chunk != NULL &&
+                 vm->frameTop < VM_CALL_STACK_MAX &&
+                 vm->localsTop + (int)func->maxLocals <= VM_LOCALS_MAX &&
+                 (size_t)(sp - vm->stack) + (size_t)func->chunk->maxStack <= (size_t)VM_STACK_MAX)) {
+        int maxLocals = func->maxLocals;
+        int paramCount = (int)func->paramCount;
+        int base = vm->localsTop;
+        CallFrame *newFrame = frame + 1;
+
+        frame->ip = ip;
+
+        newFrame->chunk = func->chunk;
+        newFrame->ip = func->chunk->code;
+        newFrame->variables = vars;
+        newFrame->tryStackTop = vm->tryStackTop;
+        newFrame->localsBase = base;
+        newFrame->localCount = maxLocals;
+        newFrame->currentInstr = 0;
+        newFrame->instance = NULL;
+        newFrame->filename = frame->filename;
+        newFrame->ownsChunk = false;
+
+        if (LIKELY(paramCount == maxLocals && paramCount == 1)) {
+          vm->locals[base] = args[0];
+        } else if (paramCount == maxLocals) {
+          for (int i = 0; i < paramCount; i++)
+            vm->locals[base + i] = args[i];
+        } else {
+          int i = 0;
+          for (; i < paramCount; i++)
+            vm->locals[base + i] = args[i];
+          for (; i < maxLocals; i++)
+            vm->locals[base + i] = VAL_UNDEF();
+        }
+
+        vm->localsTop = base + maxLocals;
+        vm->frameTop++;
+
+        frame = newFrame;
+        ip = newFrame->ip;
+        constants = newFrame->chunk->constants;
+        constValues = newFrame->chunk->constValues;
+        DISPATCH();
+      }
+
+      frame->currentInstr = (uint32_t)(ip - frame->chunk->code - 2);
+
+      if (UNLIKELY(!func)) {
+        VM_ERR(initRuntimeError, "Function chunk is null. (internal error)");
+        freeArgs(args, argCount);
+        HANDLE_ERROR();
+      }
+
+      if (UNLIKELY(argCount != func->paramCount)) {
+        char buf[256];
+        snprintf(buf, sizeof(buf), "Function \"%s\" expects %zu arguments, got %d.", func->name, func->paramCount, argCount);
+        VM_ERR(initRuntimeError, buf);
+        freeArgs(args, argCount);
+        HANDLE_ERROR();
+      }
+
+      if (UNLIKELY(!func->chunk)) {
+        VM_ERR(initRuntimeError, "Bytecode chunk is null. (internal error)");
+        freeArgs(args, argCount);
+        HANDLE_ERROR();
+      }
+
+      if (UNLIKELY(vm->frameTop >= VM_CALL_STACK_MAX)) {
+        VM_ERR(initRuntimeError, "Call stack overflow.");
+        freeArgs(args, argCount);
+        HANDLE_ERROR();
+      }
+
+      if (UNLIKELY(vm->localsTop + (int)func->maxLocals > VM_LOCALS_MAX)) {
+        VM_ERR(initRuntimeError, "Locals stack overflow.");
+        freeArgs(args, argCount);
+        HANDLE_ERROR();
+      }
+
+      VM_ERR(initRuntimeError, "VM stack overflow.");
+      freeArgs(args, argCount);
+      HANDLE_ERROR();
+    }
+
     OP_TRY_PUSH: {
       int16_t offset = READ_SHORT();
 
@@ -1389,32 +1603,37 @@ Object *vmRun(VM *vm) {
     }
 
     OP_RETURN: {
-      Value res = POP();
+      if (LIKELY(vm->frameTop > vm->exitFrameTop)) {
+        CallFrame *leavingFrame = frame;
+        CallFrame *callerFrame = frame - 1;
+        int base = leavingFrame->localsBase;
 
-      if (vm->frameTop > vm->exitFrameTop) {
-        CallFrame *leavingFrame = &vm->frames[--vm->frameTop];
-        
+        vm->frameTop--;
+
         for (int i = 0; i < leavingFrame->localCount; i++)
-          freeValue(vm->locals[leavingFrame->localsBase + i]);
+          freeValue(vm->locals[base + i]);
 
-        vm->localsTop = leavingFrame->localsBase;
+        vm->localsTop = base;
         
-        if (!leavingFrame->instance && leavingFrame->variables != vm->frames[vm->frameTop - 1].variables)
+        if (UNLIKELY(!leavingFrame->instance && leavingFrame->variables != callerFrame->variables))
           freeTable(leavingFrame->variables);
 
-        if (leavingFrame->ownsChunk) freeChunk(leavingFrame->chunk);
+        if (UNLIKELY(leavingFrame->ownsChunk)) freeChunk(leavingFrame->chunk);
 
         vm->tryStackTop = leavingFrame->tryStackTop;
-        
-        SAVE_STATE();
-        REFRESH_FRAME();
 
-        vm->filename = frame->filename;
+        frame = callerFrame;
+        ip = callerFrame->ip;
+        vars = callerFrame->variables;
+        constants = callerFrame->chunk->constants;
+        constValues = callerFrame->chunk->constValues;
 
-        PUSH(res);
+        vm->filename = callerFrame->filename;
+
         DISPATCH(); 
       }
       
+      Value res = POP();
       SAVE_STATE();
       return valueToObject(res);
     }

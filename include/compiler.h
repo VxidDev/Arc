@@ -2,15 +2,19 @@
 #define ARC_COMPILER_H 
 
 #include "object.h"
+#include "value.h"
 
 typedef enum OpCode {
   OP_LOAD_CONST, // push a constant onto the stack
+  OP_LOAD_IMM8, // push a sign-extended 8-bit integer immediate
   OP_LOAD_VAR, // push variable value
   OP_LOAD_LOCAL,
   OP_STORE_VAR, // pop and assign to variable
   OP_STORE_LOCAL,
   OP_ADD,
   OP_SUB,
+  OP_ADD_LOCAL_CONST,
+  OP_SUB_LOCAL_CONST,
   OP_MUL,
   OP_DIV,
   OP_POW,
@@ -20,7 +24,14 @@ typedef enum OpCode {
   OP_AND, OP_OR,
   OP_JUMP, // unconditional jump
   OP_JUMP_IF_FALSE, // for if/while conditions
+  OP_JUMP_IF_LOCAL_LT_CONST,
+  OP_JUMP_IF_LOCAL_GT_CONST,
+  OP_JUMP_IF_LOCAL_LTE_CONST,
+  OP_JUMP_IF_LOCAL_GTE_CONST,
+  OP_JUMP_IF_LOCAL_EQ_CONST,
+  OP_JUMP_IF_LOCAL_NE_CONST,
   OP_CALL, // function call
+  OP_CALL_SELF, // direct self-recursive function call
   OP_RETURN,
   OP_BREAK,
   OP_CONTINUE,
@@ -59,6 +70,7 @@ typedef struct Chunk {
   size_t count;
   size_t capacity;
   Object **constants;  
+  Value *constValues;
   size_t constCount;
   size_t constCapacity;
 
@@ -67,6 +79,7 @@ typedef struct Chunk {
 
   char* filename;
   char* sourcetext;
+  Function *selfFunc;
 
   int maxLocals;
   int maxStack;

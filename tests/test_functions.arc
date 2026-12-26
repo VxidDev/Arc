@@ -66,6 +66,24 @@ END
 
 assert_true(apply(add, 10, 20) == 30, "function as argument")
 
+# parameter shadows function name (must not compile as direct self-call)
+FN invoke(invoke, x, y) THEN
+  RETURN invoke(x, y)
+END
+
+assert_true(invoke(add, 10, 20) == 30, "parameter shadows function name")
+
+# direct self-call with extra local
+FN self_with_local(n) THEN
+  VAR acc = 10
+  IF n <= 0 THEN
+    RETURN acc
+  END
+  RETURN self_with_local(n - 1)
+END
+
+assert_eq(self_with_local(3), 10, "self call with extra local")
+
 # function with no explicit return returns null
 FN noop() THEN
   VAR x = 1

@@ -216,6 +216,9 @@ Chunk *initChunk(void) {
   chunk->constants = arenaAlloc(objectArena, CONST_INIT_CAP * sizeof(Object *));
   if (!chunk->constants) return NULL;
 
+  chunk->constValues = arenaAlloc(objectArena, CONST_INIT_CAP * sizeof(Value));
+  if (!chunk->constValues) return NULL;
+
   chunk->constCount = 0; 
   chunk->constCapacity = CONST_INIT_CAP;
 
@@ -224,6 +227,7 @@ Chunk *initChunk(void) {
   chunk->posCapacity = 0;
   chunk->filename = NULL;
   chunk->sourcetext = NULL;
+  chunk->selfFunc = NULL;
 
   chunk->maxLocals = 0;
   chunk->maxStack = 0;
@@ -261,12 +265,24 @@ int chunkAddConst(Chunk *chunk, Object *obj) {
     Object **grown = arenaRealloc(objectArena, chunk->constants, oldCap * sizeof(Object *), newCap * sizeof(Object *));
     if (!grown) return -1;
 
+    Value *grownValues = arenaRealloc(objectArena, chunk->constValues, oldCap * sizeof(Value), newCap * sizeof(Value));
+    if (!grownValues) return -1;
+
     chunk->constants = grown;
+    chunk->constValues = grownValues;
     chunk->constCapacity = newCap;
   }
 
   int idx = (int)chunk->constCount;
-  chunk->constants[chunk->constCount++] = obj;
+  chunk->constants[chunk->constCount] = obj;
+
+  Value value;
+  if (obj->type == OBJ_NULL) value = VAL_NULL();
+  else if (obj->type == OBJ_NUMBER_INT) value = VAL_INT(((Number *)obj)->as.i);
+  else if (obj->type == OBJ_NUMBER_FLOAT) value = VAL_FLOAT(((Number *)obj)->as.f);
+  else value = VAL_OBJ(obj);
+
+  chunk->constValues[chunk->constCount++] = value;
 
   return idx;
 }
@@ -479,6 +495,19 @@ static void computeChunkMaxStack(Chunk *chunk) {
         hasFall = true;
         break;
 
+      case OP_LOAD_IMM8:
+        next += 1;
+        delta = 1;
+        hasFall = true;
+        break;
+
+      case OP_ADD_LOCAL_CONST:
+      case OP_SUB_LOCAL_CONST:
+        next += 2;
+        delta = 1;
+        hasFall = true;
+        break;
+
       case OP_LOAD_LOCAL:
         next += 1;
         delta = 1;
@@ -557,6 +586,22 @@ static void computeChunkMaxStack(Chunk *chunk) {
         break;
       }
 
+      case OP_JUMP_IF_LOCAL_LT_CONST:
+      case OP_JUMP_IF_LOCAL_GT_CONST:
+      case OP_JUMP_IF_LOCAL_LTE_CONST:
+      case OP_JUMP_IF_LOCAL_GTE_CONST:
+      case OP_JUMP_IF_LOCAL_EQ_CONST:
+      case OP_JUMP_IF_LOCAL_NE_CONST: {
+        if (operand + 4 > n) { valid = false; break; }
+        next += 4;
+        int64_t tgt = (int64_t)next + readChunkShort(chunk->code, operand + 2);
+        if (tgt < 0 || (size_t)tgt > n) { valid = false; break; }
+        target = (size_t)tgt;
+        hasFall = true;
+        hasJump = true;
+        break;
+      }
+
       case OP_FOR_ITER: {
         if (operand + 2 > n) { valid = false; break; }
         next += 2;
@@ -574,6 +619,13 @@ static void computeChunkMaxStack(Chunk *chunk) {
         if (operand + 1 > n) { valid = false; break; }
         next += 1;
         delta = -(int)chunk->code[operand];
+        hasFall = true;
+        break;
+
+      case OP_CALL_SELF:
+        if (operand + 1 > n) { valid = false; break; }
+        next += 1;
+        delta = 1 - (int)chunk->code[operand];
         hasFall = true;
         break;
 
@@ -765,14 +817,28 @@ static uint32_t addNumberConst(Compiler *c, Object *obj) {
   return idx;
 }
 
-static void compileNumber(ASTNode *node, Compiler *c) {
-  NumberNode *num = (NumberNode *)node;
-
-  Object *obj = num->token.type == TOK_FLOAT ? (Object *)initFloat(num->token.val.f) : (Object *)initInt(num->token.val.i);
-  setPosFromNode(c, node);
+static void emitLoadInt(Compiler *c, int64_t value) {
+  if (value >= INT8_MIN && value <= INT8_MAX) {
+    emitBytes(c, OP_LOAD_IMM8, (uint8_t)(int8_t)value);
+    return;
+  }
 
   emitByte(c, OP_LOAD_CONST);
-  emitConstRef(c, addNumberConst(c, obj));
+  emitConstRef(c, addNumberConst(c, (Object *)initInt(value)));
+}
+
+static void compileNumber(ASTNode *node, Compiler *c) {
+  NumberNode *num = (NumberNode *)node;
+  setPosFromNode(c, node);
+
+  if (num->token.type == TOK_FLOAT) {
+    Object *obj = (Object *)initFloat(num->token.val.f);
+    emitByte(c, OP_LOAD_CONST);
+    emitConstRef(c, addNumberConst(c, obj));
+    return;
+  }
+
+  emitLoadInt(c, num->token.val.i);
 }
 
 static void compileString(ASTNode *node, Compiler *c) {
@@ -866,9 +932,75 @@ static void compileVarAssign(ASTNode *node, Compiler *c) {
   }
 }
 
+static bool matchLocalIntConst(Compiler *c, ASTNode *node, int *slotOut, int8_t *immOut) {
+  if (!c->isFunction || !node || node->type != NODE_BINOP) return false;
+
+  BinOpNode *bin = (BinOpNode *)node;
+  if (!bin->leftNode || !bin->rightNode) return false;
+  if (bin->leftNode->type != NODE_VARACCESS || bin->rightNode->type != NODE_NUMBER) return false;
+
+  VarAccessNode *va = (VarAccessNode *)bin->leftNode;
+  NumberNode *num = (NumberNode *)bin->rightNode;
+  if (num->token.type != TOK_INT) return false;
+
+  int64_t value = num->token.val.i;
+  if (value < INT8_MIN || value > INT8_MAX) return false;
+
+  int slot = resolveLocal(c, va->token.val.s);
+  if (slot < 0) return false;
+
+  *slotOut = slot;
+  *immOut = (int8_t)value;
+  return true;
+}
+
+static int emitJumpIfFalse(Compiler *c, ASTNode *condition) {
+  int slot;
+  int8_t imm;
+
+  if (matchLocalIntConst(c, condition, &slot, &imm)) {
+    uint8_t op = 0;
+    BinOpNode *bin = (BinOpNode *)condition;
+
+    switch (bin->operTok.type) {
+      case TOK_LT:  op = OP_JUMP_IF_LOCAL_LT_CONST;  break;
+      case TOK_GT:  op = OP_JUMP_IF_LOCAL_GT_CONST;  break;
+      case TOK_LTE: op = OP_JUMP_IF_LOCAL_LTE_CONST; break;
+      case TOK_GTE: op = OP_JUMP_IF_LOCAL_GTE_CONST; break;
+      case TOK_EE:  op = OP_JUMP_IF_LOCAL_EQ_CONST;  break;
+      case TOK_NE:  op = OP_JUMP_IF_LOCAL_NE_CONST;  break;
+      default: break;
+    }
+
+    if (op != 0) {
+      setPosFromNode(c, condition);
+      emitByte(c, op);
+      emitByte(c, (uint8_t)slot);
+      emitByte(c, (uint8_t)imm);
+      emitByte(c, 0xFF);
+      emitByte(c, 0xFF);
+      return (int)c->chunk->count - 2;
+    }
+  }
+
+  compileNode(condition, c);
+  return emitJump(c, OP_JUMP_IF_FALSE);
+}
+
 static void compileBinOp(ASTNode *node, Compiler *c) {
   BinOpNode *bin = (BinOpNode *)node;
-  
+  int slot;
+  int8_t imm;
+
+  if ((bin->operTok.type == TOK_PLUS || bin->operTok.type == TOK_MINUS) &&
+      matchLocalIntConst(c, node, &slot, &imm)) {
+    setPosFromNode(c, node);
+    emitByte(c, bin->operTok.type == TOK_PLUS ? OP_ADD_LOCAL_CONST : OP_SUB_LOCAL_CONST);
+    emitByte(c, (uint8_t)slot);
+    emitByte(c, (uint8_t)imm);
+    return;
+  }
+
   compileNode(bin->leftNode, c);
   compileNode(bin->rightNode, c);
 
@@ -933,8 +1065,7 @@ static void compileIf(ASTNode *node, Compiler *c) {
   int endJumps[n->elifCount + 2];
   int endJumpCount = 0;
 
-  compileNode(n->condition, c);
-  int toNext = emitJump(c, OP_JUMP_IF_FALSE);
+  int toNext = emitJumpIfFalse(c, n->condition);
   
   compileNode(n->thenExpr, c);
 
@@ -943,9 +1074,7 @@ static void compileIf(ASTNode *node, Compiler *c) {
   patchJump(c, toNext);
 
   for (size_t i = 0; i < n->elifCount; i++) {
-    compileNode(n->elifConds[i], c);
-
-    toNext = emitJump(c, OP_JUMP_IF_FALSE);
+    toNext = emitJumpIfFalse(c, n->elifConds[i]);
 
     compileNode(n->elifExprs[i], c);
 
@@ -958,8 +1087,7 @@ static void compileIf(ASTNode *node, Compiler *c) {
     compileNode(n->elseExpr, c);
   } else {
     setPosFromNode(c, node);
-    emitByte(c, OP_LOAD_CONST);
-    emitConstRef(c, addNumberConst(c, (Object *)initInt(0)));
+    emitLoadInt(c, 0);
   }
 
   for (int i = 0; i < endJumpCount; i++) 
@@ -983,10 +1111,8 @@ static void compileWhile(ASTNode *node, Compiler *c) {
 
   int loopStart = (int)c->chunk->count;
   
-  compileNode(wn->condition, c);
-
   setPosFromNode(c, node);
-  int exitJump = emitJump(c, OP_JUMP_IF_FALSE);
+  int exitJump = emitJumpIfFalse(c, wn->condition);
 
   LoopInfo info = { .start = loopStart, .breaks = NULL, .continues = NULL, .next = c->loop, .isFor = false };
   c->loop = &info;
@@ -1013,8 +1139,7 @@ static void compileWhile(ASTNode *node, Compiler *c) {
   JumpList *bl = info.breaks;
   while (bl) { patchJump(c, bl->offset); bl = bl->next; }
 
-  emitByte(c, OP_LOAD_CONST);
-  emitConstRef(c, addNumberConst(c, (Object *)initInt(1)));
+  emitLoadInt(c, 1);
 }
 
 /*
@@ -1087,8 +1212,7 @@ static void compileFor(ASTNode *node, Compiler *c) {
     bl = bl->next;
   }
 
-  emitByte(c, OP_LOAD_CONST);
-  emitConstRef(c, addNumberConst(c, (Object *)initInt(1)));
+  emitLoadInt(c, 1);
 }
 
 /*
@@ -1147,6 +1271,7 @@ static void compileFunction(ASTNode *node, Compiler *c) {
   emitByte(&fc, OP_HALT);
 
   func->chunk = fc.chunk;
+  func->chunk->selfFunc = func;
   func->chunk->maxLocals = fc.maxLocalCount;
   computeChunkMaxStack(func->chunk);
   func->maxLocals = fc.maxLocalCount;
@@ -1161,8 +1286,7 @@ static void compileFunction(ASTNode *node, Compiler *c) {
   emitByte(c, OP_POP);
 
   setPosFromNode(c, node);
-  emitByte(c, OP_LOAD_CONST);
-  emitConstRef(c, addNumberConst(c, (Object *)initInt(1)));
+  emitLoadInt(c, 1);
 }
 
 /*
@@ -1330,8 +1454,18 @@ static void compileIndexAssign(ASTNode *node, Compiler *c) {
 
   /* Preserve the historical result of an index assignment: 1. */
   emitByte(c, OP_POP);
-  emitByte(c, OP_LOAD_CONST);
-  emitConstRef(c, addNumberConst(c, (Object*)initInt(1)));
+  emitLoadInt(c, 1);
+}
+
+static bool isSelfFunctionReference(ASTNode *callee, Compiler *c) {
+  if (!c->isFunction || !c->funcName || !c->funcObj) return false;
+  if (!callee || callee->type != NODE_VARACCESS) return false;
+
+  VarAccessNode *va = (VarAccessNode *)callee;
+  if (!va->token.val.s) return false;
+
+  if (resolveLocal(c, va->token.val.s) >= 0) return false;
+  return strcmp(va->token.val.s, c->funcName) == 0;
 }
 
 static void compileFunctionCall(ASTNode *node, Compiler *c) {
@@ -1342,14 +1476,19 @@ static void compileFunctionCall(ASTNode *node, Compiler *c) {
     return;
   }
 
-  compileNode(fc->callee, c);
+  bool selfCall = isSelfFunctionReference(fc->callee, c);
+
+  if (!selfCall) {
+    compileNode(fc->callee, c);
+  }
 
   for (size_t i = 0; i < fc->argCount; i++) {
     compileNode(fc->args[i], c);
   }
   
   setPosFromNode(c, node);
-  emitBytes(c, OP_CALL, (uint8_t)fc->argCount);
+  emitByte(c, selfCall ? OP_CALL_SELF : OP_CALL);
+  emitByte(c, (uint8_t)fc->argCount);
 }
 
 static void compilePropertyAssignNode(ASTNode* node, Compiler* c) {
@@ -1374,8 +1513,7 @@ static void compileProgram(ASTNode *node, Compiler *c) {
 
   if (prog->count == 0) {
     setPosFromNode(c, node);
-    emitByte(c, OP_LOAD_CONST);
-    emitConstRef(c, addNumberConst(c, (Object *)initInt(0)));
+    emitLoadInt(c, 0);
     return;
   }
 
@@ -1424,8 +1562,7 @@ static void compileClass(ASTNode *node, Compiler *c) {
   emitByte(c, OP_POP);
 
   setPosFromNode(c, node);
-  emitByte(c, OP_LOAD_CONST);
-  emitConstRef(c, addNumberConst(c, (Object *)initInt(1)));
+  emitLoadInt(c, 1);
 }
 
 static void compilePropertyAccessNode(ASTNode* node, Compiler* c) {
@@ -1620,6 +1757,21 @@ void disassembleChunk(Chunk *chunk, const char *name) {
         printf("\n");
         break;
       }
+      case OP_LOAD_IMM8:
+        printf("OP_LOAD_IMM8 %d\n", (int)(int8_t)chunk->code[++i]);
+        break;
+      case OP_ADD_LOCAL_CONST: {
+        uint8_t slot = chunk->code[++i];
+        int imm = (int)(int8_t)chunk->code[++i];
+        printf("OP_ADD_LOCAL_CONST %u %d\n", slot, imm);
+        break;
+      }
+      case OP_SUB_LOCAL_CONST: {
+        uint8_t slot = chunk->code[++i];
+        int imm = (int)(int8_t)chunk->code[++i];
+        printf("OP_SUB_LOCAL_CONST %u %d\n", slot, imm);
+        break;
+      }
       case OP_ADD: printf("OP_ADD\n"); break;
       case OP_SUB: printf("OP_SUB\n"); break;
       case OP_MUL: printf("OP_MUL\n"); break;
@@ -1663,6 +1815,7 @@ void disassembleChunk(Chunk *chunk, const char *name) {
         break;
       }
       case OP_CALL: printf("OP_CALL %u\n", chunk->code[++i]); break;
+      case OP_CALL_SELF: printf("OP_CALL_SELF %u\n", chunk->code[++i]); break;
       case OP_BREAK: printf("OP_BREAK\n"); break;
       case OP_CONTINUE: printf("OP_CONTINUE\n"); break;
       case OP_RETURN: printf("OP_RETURN\n"); break;
@@ -1694,6 +1847,24 @@ void disassembleChunk(Chunk *chunk, const char *name) {
       case OP_JUMP_IF_FALSE: {
         uint8_t hi = chunk->code[++i], lo = chunk->code[++i];
         printf("OP_JUMP_IF_FALSE %d\n", (int16_t)((hi << 8) | lo)); break;
+      }
+
+      case OP_JUMP_IF_LOCAL_LT_CONST:
+      case OP_JUMP_IF_LOCAL_GT_CONST:
+      case OP_JUMP_IF_LOCAL_LTE_CONST:
+      case OP_JUMP_IF_LOCAL_GTE_CONST:
+      case OP_JUMP_IF_LOCAL_EQ_CONST:
+      case OP_JUMP_IF_LOCAL_NE_CONST: {
+        uint8_t slot = chunk->code[++i];
+        int imm = (int)(int8_t)chunk->code[++i];
+        uint8_t hi = chunk->code[++i], lo = chunk->code[++i];
+        const char *name = op == OP_JUMP_IF_LOCAL_LT_CONST ? "LT" :
+                           op == OP_JUMP_IF_LOCAL_GT_CONST ? "GT" :
+                           op == OP_JUMP_IF_LOCAL_LTE_CONST ? "LTE" :
+                           op == OP_JUMP_IF_LOCAL_GTE_CONST ? "GTE" :
+                           op == OP_JUMP_IF_LOCAL_EQ_CONST ? "EQ" : "NE";
+        printf("OP_JUMP_IF_LOCAL_%s_CONST %u %d %d\n", name, slot, imm, (int16_t)((hi << 8) | lo));
+        break;
       }
 
       default: printf("UNKNOWN_OPCODE %u\n", op); break;
