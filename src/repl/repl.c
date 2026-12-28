@@ -25,7 +25,6 @@ MemPool* pointerPool = NULL;
 Arena* parseArena = NULL;
 Arena* stringArena = NULL;
 Arena* objectArena = NULL;
-Arena* symbolPtrArena = NULL;
 Arena* poolArena = NULL;
 
 void initMemPools() {
@@ -43,7 +42,6 @@ void initArenas() {
   parseArena = arenaCreate();
   stringArena = arenaCreate();
   objectArena = arenaCreate();
-  symbolPtrArena = arenaCreate();
   poolArena = arenaCreate();
 }
 
@@ -51,7 +49,6 @@ void freeArenas() {
   arenaDestroy(parseArena);
   arenaDestroy(stringArena);
   arenaDestroy(objectArena);
-  arenaDestroy(symbolPtrArena);
   arenaDestroy(poolArena);
 }
 

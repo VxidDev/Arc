@@ -22,14 +22,8 @@ Arena* arenaCreate(void) {
   Arena* arena = (Arena*)malloc(sizeof(Arena));
   if (!arena) return NULL;
 
-  arena->head = arenaNewBlock(ARENA_BLOCK_SIZE);
-  
-  if (!arena->head) {
-    free(arena);
-    return NULL;
-  }
-
-  arena->current = arena->head;
+  arena->head = NULL;
+  arena->current = NULL;
 
   return arena;
 }

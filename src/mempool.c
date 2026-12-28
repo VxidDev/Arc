@@ -33,36 +33,56 @@ static inline void arcAlignedFree(void *ptr) {
 
 MemPool* initPool(size_t objSize) {
   if (objSize == 0) return NULL;
-  if (objSize > SIZE_MAX / (size_t)POOL_SIZE) return NULL;
+  size_t count = (size_t)POOL_SIZE;
+  if (count == 0 || objSize > SIZE_MAX / count) return NULL;
 
   MemPool* pool = NULL;
   
   if (arcAlignedAlloc((void**)&pool, 64, sizeof(MemPool)) != 0 || !pool)
     return NULL;
 
-  size_t slabBytes = objSize * (size_t)POOL_SIZE;
-  pool->slab = arenaAlloc(poolArena, slabBytes);
-  if (!pool->slab) { arcAlignedFree(pool); return NULL; }
-
-  memset(pool->slab, 0, slabBytes);
-
-  pool->slots = malloc(POOL_SIZE * sizeof(void*));
-  if (!pool->slots) { arcAlignedFree(pool); return NULL; }
-
-  char* base = (char*)pool->slab;
-  
-  for (size_t i = 0; i < (size_t)POOL_SIZE; i++)
-    pool->slots[i] = base + i * objSize;
-
-  pool->top = POOL_SIZE;
-  pool->cap = POOL_SIZE;
+  pool->slots = NULL;
+  pool->slab = NULL;
+  pool->top = 0;
+  pool->cap = 0;
   pool->objSize = objSize;
-  pool->slabCount = POOL_SIZE;
+  pool->slabCount = 0;
 
   return pool;
 }
 
+static int _initSlab(MemPool* pool) {
+  size_t count = (size_t)POOL_SIZE;
+  if (count == 0 || pool->objSize > SIZE_MAX / count) return 0;
+  if (count > SIZE_MAX / sizeof(void*)) return 0;
+
+  void** slots = malloc(count * sizeof(void*));
+  if (!slots) return 0;
+
+  size_t slabBytes = pool->objSize * count;
+  void* slab = arenaAlloc(poolArena, slabBytes);
+  if (!slab) {
+    free(slots);
+    return 0;
+  }
+
+  memset(slab, 0, slabBytes);
+
+  char* base = (char*)slab;
+  for (size_t i = 0; i < count; i++)
+    slots[i] = base + i * pool->objSize;
+
+  pool->slots = slots;
+  pool->slab = slab;
+  pool->top = count;
+  pool->cap = count;
+  pool->slabCount = count;
+
+  return 1;
+}
+
 static inline int _isSlabPtr(const MemPool* pool, const void* ptr) {
+  if (!pool->slab) return 0;
   const char* p = (const char*)ptr;
   const char* start = (const char*)pool->slab;
   // overflow-safe end computation
@@ -86,6 +106,9 @@ void* poolAlloc(MemPool* pool) {
   if (MP_UNLIKELY(!pool)) return NULL;
 
   if (MP_LIKELY(pool->top > 0))
+    return pool->slots[--pool->top];
+
+  if (MP_UNLIKELY(pool->slab == NULL) && _initSlab(pool))
     return pool->slots[--pool->top];
 
   return calloc(1, pool->objSize);

@@ -83,7 +83,7 @@ endif
 ECHO = @echo
 INSTALL_LIB_DIR = $(DESTDIR)$(ARC_LIB_DIR)
 
-.PHONY: all dev debug release install dev-install debug-install release-install uninstall clean test profile
+.PHONY: all dev debug release install dev-install debug-install release-install uninstall clean test test-leaks profile
 
 EXTRA_CFLAGS ?=
 EXTRA_LDFLAGS ?=
@@ -185,6 +185,11 @@ test: dev
 	if [ $$failed -ne 0 ] || [ $$warn_failed -ne 0 ]; then \
 		exit 1; \
 	fi
+
+test-leaks:
+	$(Q)$(MAKE) clean V=$(V)
+	$(Q)$(MAKE) debug V=$(V)
+	$(Q)bash tests/test_leaks.sh
 
 install: release-install
 

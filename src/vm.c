@@ -140,20 +140,17 @@ static inline bool isTruthy(Value v) {
   } \
 } while (0)
 
+static void releaseFrame(VM *vm, CallFrame *frame);
+
 #define HANDLE_ERROR() \
   if (LIKELY(vm->tryStackTop > 0)) { \
     TryFrame tf = vm->tryStack[--vm->tryStackTop]; \
+    int unwindStackTop = (int)(sp - vm->stack); \
+    for (int i = tf.stackTop; i < unwindStackTop; i++) \
+      freeValue(vm->stack[i]); \
     while (vm->frameTop > tf.frameTop) { \
       CallFrame *leavingFrame = &vm->frames[--vm->frameTop]; \
-      Value *locs = leavingFrame->locals; \
-      for (int i = 0; i < leavingFrame->localCount; i++) \
-        freeValue(locs[i]); \
-      uint32_t leavingFlags = leavingFrame->flags; \
-      if (!(leavingFlags & FRAME_OWNS_INSTANCE) && leavingFrame->variables != vm->frames[vm->frameTop - 1].variables) \
-        freeTable(leavingFrame->variables); \
-      if (leavingFlags & FRAME_OWNS_INSTANCE) forceFreeObject(leavingFrame->instance); \
-      if (leavingFlags & FRAME_OWNS_CHUNK) freeChunk(leavingFrame->chunk); \
-      leavingFrame->flags = 0; \
+      releaseFrame(vm, leavingFrame); \
     } \
     frame = &vm->frames[vm->frameTop - 1]; \
     vm->filename = frame->filename; \
@@ -177,6 +174,22 @@ static inline bool isTruthy(Value v) {
 
 void freeValue(Value v) {
   if (IS_OBJ(v)) freeObject(AS_OBJ(v));
+}
+
+static void releaseFrame(VM *vm, CallFrame *frame) {
+  Value *locs = frame->locals;
+  for (int i = 0; i < frame->localCount; i++)
+    freeValue(locs[i]);
+
+  uint32_t flags = frame->flags;
+  if (!(flags & FRAME_OWNS_INSTANCE) &&
+      frame->variables != vm->frames[vm->frameTop - 1].variables)
+    freeTable(frame->variables);
+  if (flags & FRAME_OWNS_INSTANCE)
+    forceFreeObject(frame->instance);
+  if (flags & FRAME_OWNS_CHUNK)
+    freeChunk(frame->chunk);
+  frame->flags = 0;
 }
 
 Value copyValue(Value v) {
@@ -2129,13 +2142,7 @@ void deinitVM(VM *vm) {
 
   while (vm->frameTop > 1) {
     CallFrame *frame = &vm->frames[--vm->frameTop];
-    Value *locs = frame->locals;
-
-    for (int i = 0; i < frame->localCount; i++)
-      freeValue(locs[i]);
-
-    if (frame->variables != vm->frames[vm->frameTop - 1].variables)
-      freeTable(frame->variables);
+    releaseFrame(vm, frame);
   }
 
   if (vm->frameTop == 1) {

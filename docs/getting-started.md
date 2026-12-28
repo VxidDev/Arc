@@ -72,8 +72,8 @@ If you installed with `make install`, you can just run `arc` instead of `./arc`.
 | `-d, --debug` | Dump tokens, AST, and disassembled bytecode before running |
 | `-p, --float-precision <n>` | How many digits to print for floats |
 | `-n, --disable-colored-formatting` | Turn off ANSI colors |
-| `-m, --mempool-size <n>` | Pool size for `Number`, `String`, etc (default 1024) |
-| `-A, --arena-block-size <n>` | Arena block size in KB (default 256) |
+| `-m, --mempool-size <n>` | Pool size for `Number`, `String`, etc (default 512) |
+| `-A, --arena-block-size <n>` | Arena block size in KB (default 32) |
 | `-l, --last-result` | Print the value the program leaves on the stack |
 | `-S, --skip-evaluation` | Only parse and compile, do not run (syntax check) |
 | `-C, --cleanup` | Free arenas and pools on exit - use with `valgrind` or `ASan` |
@@ -143,6 +143,14 @@ This builds `dev` if needed and then runs two things:
 
 The harness caps hanging UI tests with a 3 second timeout. If a test times out it is counted as `SKIP (timeout)` so `make test` does not hang on headless machines.
 
+Leak regression checks require an ASan/UBSan debug build:
+
+```bash
+make test-leaks
+```
+
+This rebuilds the debug binary and runs `tests/test_leaks.sh`, which checks caught-exception, frame-unwind, class-instance, and pool-overflow cleanup paths under LeakSanitizer. Rebuild another target (for example `make clean && make release`) when you are done.
+
 ## Where to Go Next
 
 * [Language Reference](syntax.md) - literals, variables, `CLASS`, `FN`, lists, `IF`, `WHILE`, `FOR`, `DO ... END` blocks, `TRY`/`CATCH`
@@ -157,7 +165,7 @@ Use `-n` or pipe through `cat`.
 
 **I want to check for leaks:**
 ```bash
-make debug
+make test-leaks
 ./arc -C script.arc
 valgrind ./arc -C script.arc
 ```

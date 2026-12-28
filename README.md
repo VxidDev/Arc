@@ -143,7 +143,7 @@ make test
 
 You will see `PASS` or `FAIL` per file, plus a warning suite. Skipped tests mean you did not build an optional native lib (`image`, `mixer`, `ui`, `c_tools`). `test_clib_net` needs a live Beeceptor endpoint and is expected to fail offline. Warning tests check that `BREAK` or `CONTINUE` outside a loop warns, `RETURN` outside a function warns, and correct uses stay quiet.
 
-Tests live in `tests/*.arc`. Warning checks live in `tests/test_warnings.sh` and are run by `make test`.
+Tests live in `tests/*.arc`. Warning checks live in `tests/test_warnings.sh` and are run by `make test`. Run `make test-leaks` to build the ASan debug binary and execute the LeakSanitizer cleanup regression checks in `tests/test_leaks.sh`.
 
 ## License
 
