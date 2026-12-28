@@ -1,6 +1,6 @@
-# Arc - v0.6.0
+# Arc - v0.7.0
 
-Arc is a small, stack based programming language that compiles to its own bytecode and runs on a fast virtual machine. It is easy to read, easy to hack, and built to be practical. You write simple code, it gets compiled to compact bytecode, and the VM runs it with a direct dispatch loop, pooled objects, and arena memory.
+Arc is a small, stack based programming language that compiles to its own bytecode and runs on a fast virtual machine. It is easy to read, easy to hack, and built to be practical. You write simple code, it gets compiled to compact bytecode, and the VM runs it with a direct dispatch loop, specialized fast paths, pooled objects, and lazy arena memory.
 
 ## Start Here
 
@@ -24,15 +24,15 @@ Standard library: [I/O](docs/stdlib/io.md) | [Types](docs/stdlib/typing.md) | [P
 
 **Functions and classes.** `FN` gives you first class functions with their own locals. `CLASS` gives you simple objects with dynamic fields. Methods take `self` explicitly, so there is no hidden binding.
 
-**Memory that stays out of your way.** The front end uses arenas for parsing and compiling, the runtime uses pools for numbers, strings, functions, and instances. Strings are reference counted with copy-on-write value semantics, and string buffers can be finalized into normal strings. You can run normally, or pass `--cleanup` to free everything on exit for leak checking.
+**Memory that stays out of your way.** The front end uses arenas for parsing and compiling, and the runtime uses pools for numbers, strings, functions, instances, and pointers. Arenas and pool slabs allocate lazily to keep startup memory small. Strings are reference counted with copy-on-write value semantics, and string buffers can be finalized into normal strings. Caught exceptions release discarded temporaries and frame resources. You can run normally, or pass `--cleanup` to free everything on exit for leak checking.
 
-**FFI.** Load a shared library with `dl_open`, look up a symbol with `dl_sym`, call it like a normal function. Works for `.so` on Linux, `.dylib` on macOS, `.dll` on Windows.
+**FFI.** Load a shared library with `dl_open`, look up a symbol with `dl_sym`, call it like a normal function. Native handles and addresses are reference-counted `Pointer` values with clear ownership rules, not integers. Works for `.so` on Linux, `.dylib` on macOS, `.dll` on Windows.
 
 **Standard library.** File and stream I/O, copy-on-write strings and mutable string buffers, lists, type and property helpers, math, time, sys, JSON in pure Arc and in fast C, plus optional `net`, `mixer`, `ui`, and `image` when you build the clibs.
 
 **Helpful diagnostics.** Errors show file, line, column, the source line, and a caret that points at the problem. The compiler also warns. For example it will warn if you write `BREAK` outside a loop or `RETURN` outside a function, and it will point at the exact spot. Warnings are yellow, they do not stop compilation, and they go to stdout with file and line info.
 
-**Tooling you expect.** `--version` prints `Arc - version 0.6.0`, `--help` lists flags, `--debug` dumps tokens, AST, and bytecode, `--code` runs a string, and there are flags for float precision, colors, pool size, arena size, last result, and more. Sanitizer builds work with `make debug`.
+**Tooling you expect.** `--version` prints `Arc - version 0.7.0`, `--help` lists flags, `--debug` dumps tokens, AST, and bytecode, `--code` runs a string, and there are flags for float precision, colors, pool size, arena size, last result, and more. Sanitizer builds work with `make debug`.
 
 ## Requirements
 
@@ -60,7 +60,7 @@ make release
 ./arc -c 'print("hello from -c")'
 
 # run the test suite
-make test       # builds dev, runs 35+ .arc tests and 6 warning checks
+make test       # builds dev, runs the .arc test suite and 6 warning checks
 
 # install release binary and stdlib
 sudo make install                 # to /usr

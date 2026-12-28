@@ -1,4 +1,4 @@
-# Language Reference - Arc v0.6.0
+# Language Reference - Arc v0.7.0
 
 This is how Arc looks when you write it, and how it behaves when you run it.
 
@@ -129,7 +129,7 @@ FN fib(n) THEN
 END
 ```
 
-For speed, prefer iterative when `n` is large. `fibIter(1000)` is `0.03ms` while `fib(30)` recursive is `~90ms`. Memoized is also tiny at `0.008ms`.
+For speed, prefer iterative when `n` is large. `fibIter(1000)` is `0.03ms` while `fib(30)` recursive is `~17ms`. Memoized is also tiny at `0.008ms`.
 
 ## Classes and Instances
 
