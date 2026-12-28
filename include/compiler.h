@@ -17,6 +17,14 @@ typedef enum OpCode {
   OP_SUB_LOCAL_CONST,
   OP_MUL,
   OP_DIV,
+  OP_ADD_RETURN,
+  OP_SUB_RETURN,
+  OP_MUL_RETURN,
+  OP_DIV_RETURN,
+  OP_ADD_RETURN_FAST,
+  OP_SUB_RETURN_FAST,
+  OP_MUL_RETURN_FAST,
+  OP_DIV_RETURN_FAST,
   OP_POW,
   OP_NEG, // unary minus
   OP_NOT,
@@ -30,9 +38,24 @@ typedef enum OpCode {
   OP_JUMP_IF_LOCAL_GTE_CONST,
   OP_JUMP_IF_LOCAL_EQ_CONST,
   OP_JUMP_IF_LOCAL_NE_CONST,
+  OP_JUMP_IF_LOCAL0_LT_CONST,
+  OP_JUMP_IF_LOCAL0_GT_CONST,
+  OP_JUMP_IF_LOCAL0_LTE_CONST,
+  OP_JUMP_IF_LOCAL0_GTE_CONST,
+  OP_JUMP_IF_LOCAL0_EQ_CONST,
+  OP_JUMP_IF_LOCAL0_NE_CONST,
   OP_CALL, // function call
   OP_CALL_SELF, // direct self-recursive function call
+  OP_CALL_SELF_ADD_LOCAL_CONST, // self-call with one local+imm8 argument
+  OP_CALL_SELF_SUB_LOCAL_CONST, // self-call with one local-imm8 argument
+  OP_CALL_SELF_ADD_LOCAL0_CONST, // self-call with slot 0 + imm8 argument
+  OP_CALL_SELF_SUB_LOCAL0_CONST, // self-call with slot 0 - imm8 argument
+  OP_CALL_SELF_ADD_LOCAL0_CONST_FAST, // single-local function variant
+  OP_CALL_SELF_SUB_LOCAL0_CONST_FAST, // single-local function variant
   OP_RETURN,
+  OP_RETURN_LOCAL, // return one local slot
+  OP_RETURN_LOCAL0, // return local slot 0
+  OP_RETURN_LOCAL0_FAST, // single-local, no-try function variant
   OP_BREAK,
   OP_CONTINUE,
   OP_INDEX_GET,
@@ -83,6 +106,7 @@ typedef struct Chunk {
 
   int maxLocals;
   int maxStack;
+  size_t maxStackBytes;
   bool freed;
 } Chunk;
 
@@ -153,6 +177,12 @@ typedef struct Compiler {
 
   const char* funcName;
   Object* funcObj;
+  size_t funcParamCount;
+
+  uint32_t *fastOpOffsets;
+  size_t fastOpCount;
+  size_t fastOpCap;
+  bool hasTry;
 } Compiler;
 
 Chunk* initChunk(void);

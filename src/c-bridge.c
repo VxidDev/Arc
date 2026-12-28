@@ -36,7 +36,10 @@ Object *callArcFunction(VM *vm, Function *func, Value *args, int argCount) {
     return NULL;
   }
 
-  if (vm->frameTop >= VM_CALL_STACK_MAX || vm->localsTop + (int)func->maxLocals > VM_LOCALS_MAX) {
+  CallFrame *callerFrame = &vm->frames[vm->frameTop - 1];
+  Value *localsBase = callerFrame->locals + callerFrame->localCount;
+  if (vm->frameTop >= VM_CALL_STACK_MAX ||
+      (size_t)(localsBase - vm->locals) + (size_t)func->maxLocals > (size_t)VM_LOCALS_MAX) {
     if (vm->err && !*vm->err)
       *vm->err = initRuntimeError((Position){0,0,0}, (Position){0,0,0}, vm->filename, "Call stack or locals overflow.", vm->sourcetext);
 
@@ -44,48 +47,42 @@ Object *callArcFunction(VM *vm, Function *func, Value *args, int argCount) {
   }
 
   int callerFrameTop = vm->frameTop;
-  int localsBase = vm->localsTop;
 
-  SymbolTable *vars = vm->frames[vm->frameTop - 1].variables; // reuse caller's/global vars
+  SymbolTable *vars = callerFrame->variables; // reuse caller's/global vars
 
   CallFrame *newFrame = &vm->frames[vm->frameTop];
 
   newFrame->chunk = func->chunk;
   newFrame->ip = func->chunk->code;
   newFrame->variables = vars;
-  newFrame->tryStackTop = vm->tryStackTop;
-  newFrame->localsBase = vm->localsTop;
+  newFrame->locals = localsBase;
   newFrame->localCount = func->maxLocals;
-  newFrame->currentInstr = 0;
   newFrame->instance = NULL;
   newFrame->filename = vm->filename;
-  newFrame->ownsChunk = false;
-
-  int base = newFrame->localsBase;
+  newFrame->flags = 0;
 
   for (int i = 0; i < argCount; i++)
-    vm->locals[base + i] = args[i];
+    localsBase[i] = args[i];
 
   for (int i = argCount; i < func->maxLocals; i++)
-    vm->locals[base + i] = VAL_UNDEF();
+    localsBase[i] = VAL_UNDEF();
 
-  vm->localsTop += func->maxLocals;
   vm->frameTop++;
 
-  int savedExit = vm->exitFrameTop;
-  vm->exitFrameTop = callerFrameTop + 1; // stop exactly when this call finishes
+  CallFrame *savedExit = vm->exitFrame;
+  vm->exitFrame = &vm->frames[callerFrameTop + 1]; // stop exactly when this call finishes
   Object *result = vmRun(vm);
-  vm->exitFrameTop = savedExit;
+  vm->exitFrame = savedExit;
 
   CallFrame *finishedFrame = &vm->frames[callerFrameTop];
 
   for (int i = 0; i < finishedFrame->localCount; i++)
-    freeValue(vm->locals[finishedFrame->localsBase + i]);
+    freeValue(finishedFrame->locals[i]);
 
-  if (finishedFrame->ownsChunk)
+  if (finishedFrame->flags & FRAME_OWNS_CHUNK)
     freeChunk(finishedFrame->chunk);
+  finishedFrame->flags = 0;
 
-  vm->localsTop = localsBase;
   vm->frameTop = callerFrameTop;
 
   return result;

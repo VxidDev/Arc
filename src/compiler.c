@@ -231,6 +231,7 @@ Chunk *initChunk(void) {
 
   chunk->maxLocals = 0;
   chunk->maxStack = 0;
+  chunk->maxStackBytes = 0;
 
   return chunk;
 }
@@ -360,6 +361,80 @@ static inline void emitConstRef(Compiler *c, uint32_t idx) {
   chunkWrite(c->chunk, idx & 0xFF);
 }
 
+/*
+ * Record offsets of opcodes that can be specialized once the function's
+ * final local count and try usage are known. Recording failures simply
+ * leave the generic opcode in place.
+ */
+static void recordFastOp(Compiler *c, size_t offset) {
+  if (!c->funcObj || offset > UINT32_MAX) return;
+
+  if (c->fastOpCount >= c->fastOpCap) {
+    size_t newCap = c->fastOpCap ? c->fastOpCap * 2 : 32;
+    if (newCap < c->fastOpCap) return;
+
+    uint32_t *grown = realloc(c->fastOpOffsets, newCap * sizeof(uint32_t));
+    if (!grown) return;
+
+    c->fastOpOffsets = grown;
+    c->fastOpCap = newCap;
+  }
+
+  c->fastOpOffsets[c->fastOpCount++] = (uint32_t)offset;
+}
+
+static inline void emitFastOp(Compiler *c, uint8_t op) {
+  if (c->funcObj) recordFastOp(c, c->chunk->count);
+  emitByte(c, op);
+}
+
+static void freeFastOps(Compiler *c) {
+  free(c->fastOpOffsets);
+  c->fastOpOffsets = NULL;
+  c->fastOpCount = 0;
+  c->fastOpCap = 0;
+}
+
+static void specializeFunctionChunk(Compiler *c) {
+  if (c->maxLocalCount != 1) return;
+
+  for (size_t i = 0; i < c->fastOpCount; i++) {
+    size_t offset = c->fastOpOffsets[i];
+    if (offset >= c->chunk->count) continue;
+
+    uint8_t op = c->chunk->code[offset];
+    uint8_t fast = op;
+
+    switch (op) {
+      case OP_CALL_SELF_ADD_LOCAL0_CONST:
+        fast = OP_CALL_SELF_ADD_LOCAL0_CONST_FAST;
+        break;
+      case OP_CALL_SELF_SUB_LOCAL0_CONST:
+        fast = OP_CALL_SELF_SUB_LOCAL0_CONST_FAST;
+        break;
+      case OP_ADD_RETURN:
+        if (!c->hasTry) fast = OP_ADD_RETURN_FAST;
+        break;
+      case OP_SUB_RETURN:
+        if (!c->hasTry) fast = OP_SUB_RETURN_FAST;
+        break;
+      case OP_MUL_RETURN:
+        if (!c->hasTry) fast = OP_MUL_RETURN_FAST;
+        break;
+      case OP_DIV_RETURN:
+        if (!c->hasTry) fast = OP_DIV_RETURN_FAST;
+        break;
+      case OP_RETURN_LOCAL0:
+        if (!c->hasTry) fast = OP_RETURN_LOCAL0_FAST;
+        break;
+      default:
+        break;
+    }
+
+    c->chunk->code[offset] = fast;
+  }
+}
+
 static uint32_t addConst(Compiler *c, Object *obj) {
   int idx = chunkAddConst(c->chunk, obj);
 
@@ -389,8 +464,8 @@ static void patchJump(Compiler *c, int offset) {
     jump = 0;
   }
 
-  c->chunk->code[offset] = (jump >> 8) & 0xFF;
-  c->chunk->code[offset + 1] = jump & 0xFF;
+  c->chunk->code[offset] = jump & 0xFF;
+  c->chunk->code[offset + 1] = (jump >> 8) & 0xFF;
 }
 
 static void emitLoop(Compiler *c, int loopStart) {
@@ -408,12 +483,12 @@ static void emitLoop(Compiler *c, int loopStart) {
     offset = 0;
   }
 
-  c->chunk->code[jumpBytesPos] = (offset >> 8) & 0xFF;
-  c->chunk->code[jumpBytesPos + 1] = offset & 0xFF;
+  c->chunk->code[jumpBytesPos] = offset & 0xFF;
+  c->chunk->code[jumpBytesPos + 1] = (offset >> 8) & 0xFF;
 }
 
 static inline int readChunkShort(const uint8_t *code, size_t offset) {
-  return (int16_t)(((uint16_t)code[offset] << 8) | code[offset + 1]);
+  return (int16_t)(((uint16_t)code[offset + 1] << 8) | code[offset]);
 }
 
 static void enqueueChunkDepth(size_t pc, int depthValue, int *depth, int *queue,
@@ -439,6 +514,7 @@ static void computeChunkMaxStack(Chunk *chunk) {
   if (!chunk) return;
 
   chunk->maxStack = 0;
+  chunk->maxStackBytes = 0;
 
   size_t n = chunk->count;
   if (n == 0) return;
@@ -452,6 +528,7 @@ static void computeChunkMaxStack(Chunk *chunk) {
     free(queue);
     free(queued);
     chunk->maxStack = INT_MAX;
+    chunk->maxStackBytes = (size_t)-1;
     return;
   }
 
@@ -521,6 +598,45 @@ static void computeChunkMaxStack(Chunk *chunk) {
 
       case OP_STORE_LOCAL:
         next += 1;
+        hasFall = true;
+        break;
+
+      case OP_RETURN_LOCAL:
+        if (operand + 1 > n) { valid = false; break; }
+        if (d + 1 > maxStack) maxStack = d + 1;
+        break;
+
+      case OP_RETURN_LOCAL0:
+      case OP_RETURN_LOCAL0_FAST:
+        if (d + 1 > maxStack) maxStack = d + 1;
+        break;
+
+      case OP_ADD_RETURN:
+      case OP_SUB_RETURN:
+      case OP_MUL_RETURN:
+      case OP_DIV_RETURN:
+      case OP_ADD_RETURN_FAST:
+      case OP_SUB_RETURN_FAST:
+      case OP_MUL_RETURN_FAST:
+      case OP_DIV_RETURN_FAST:
+        if (d < 2) { valid = false; break; }
+        break;
+
+      case OP_CALL_SELF_ADD_LOCAL_CONST:
+      case OP_CALL_SELF_SUB_LOCAL_CONST:
+        if (operand + 2 > n) { valid = false; break; }
+        next += 2;
+        delta = 1;
+        hasFall = true;
+        break;
+
+      case OP_CALL_SELF_ADD_LOCAL0_CONST:
+      case OP_CALL_SELF_SUB_LOCAL0_CONST:
+      case OP_CALL_SELF_ADD_LOCAL0_CONST_FAST:
+      case OP_CALL_SELF_SUB_LOCAL0_CONST_FAST:
+        if (operand + 1 > n) { valid = false; break; }
+        next += 1;
+        delta = 1;
         hasFall = true;
         break;
 
@@ -595,6 +711,22 @@ static void computeChunkMaxStack(Chunk *chunk) {
         if (operand + 4 > n) { valid = false; break; }
         next += 4;
         int64_t tgt = (int64_t)next + readChunkShort(chunk->code, operand + 2);
+        if (tgt < 0 || (size_t)tgt > n) { valid = false; break; }
+        target = (size_t)tgt;
+        hasFall = true;
+        hasJump = true;
+        break;
+      }
+
+      case OP_JUMP_IF_LOCAL0_LT_CONST:
+      case OP_JUMP_IF_LOCAL0_GT_CONST:
+      case OP_JUMP_IF_LOCAL0_LTE_CONST:
+      case OP_JUMP_IF_LOCAL0_GTE_CONST:
+      case OP_JUMP_IF_LOCAL0_EQ_CONST:
+      case OP_JUMP_IF_LOCAL0_NE_CONST: {
+        if (operand + 3 > n) { valid = false; break; }
+        next += 3;
+        int64_t tgt = (int64_t)next + readChunkShort(chunk->code, operand + 1);
         if (tgt < 0 || (size_t)tgt > n) { valid = false; break; }
         target = (size_t)tgt;
         hasFall = true;
@@ -712,6 +844,7 @@ static void computeChunkMaxStack(Chunk *chunk) {
   free(queued);
 
   chunk->maxStack = valid ? maxStack : INT_MAX;
+  chunk->maxStackBytes = valid ? (size_t)maxStack * sizeof(Value) : (size_t)-1;
 }
 
 static inline uint32_t hashNumKey(bool isFloat, int64_t i, double f) {
@@ -961,21 +1094,22 @@ static int emitJumpIfFalse(Compiler *c, ASTNode *condition) {
   if (matchLocalIntConst(c, condition, &slot, &imm)) {
     uint8_t op = 0;
     BinOpNode *bin = (BinOpNode *)condition;
+    bool slot0 = slot == 0;
 
     switch (bin->operTok.type) {
-      case TOK_LT:  op = OP_JUMP_IF_LOCAL_LT_CONST;  break;
-      case TOK_GT:  op = OP_JUMP_IF_LOCAL_GT_CONST;  break;
-      case TOK_LTE: op = OP_JUMP_IF_LOCAL_LTE_CONST; break;
-      case TOK_GTE: op = OP_JUMP_IF_LOCAL_GTE_CONST; break;
-      case TOK_EE:  op = OP_JUMP_IF_LOCAL_EQ_CONST;  break;
-      case TOK_NE:  op = OP_JUMP_IF_LOCAL_NE_CONST;  break;
+      case TOK_LT:  op = slot0 ? OP_JUMP_IF_LOCAL0_LT_CONST  : OP_JUMP_IF_LOCAL_LT_CONST;  break;
+      case TOK_GT:  op = slot0 ? OP_JUMP_IF_LOCAL0_GT_CONST  : OP_JUMP_IF_LOCAL_GT_CONST;  break;
+      case TOK_LTE: op = slot0 ? OP_JUMP_IF_LOCAL0_LTE_CONST : OP_JUMP_IF_LOCAL_LTE_CONST; break;
+      case TOK_GTE: op = slot0 ? OP_JUMP_IF_LOCAL0_GTE_CONST : OP_JUMP_IF_LOCAL_GTE_CONST; break;
+      case TOK_EE:  op = slot0 ? OP_JUMP_IF_LOCAL0_EQ_CONST  : OP_JUMP_IF_LOCAL_EQ_CONST;  break;
+      case TOK_NE:  op = slot0 ? OP_JUMP_IF_LOCAL0_NE_CONST  : OP_JUMP_IF_LOCAL_NE_CONST;  break;
       default: break;
     }
 
     if (op != 0) {
       setPosFromNode(c, condition);
       emitByte(c, op);
-      emitByte(c, (uint8_t)slot);
+      if (!slot0) emitByte(c, (uint8_t)slot);
       emitByte(c, (uint8_t)imm);
       emitByte(c, 0xFF);
       emitByte(c, 0xFF);
@@ -1106,6 +1240,70 @@ static void compileIf(ASTNode *node, Compiler *c) {
  *   [exit:]
  *   OP_LOAD_CONST 1
  */
+static bool nodeDiscardsResult(ASTNode *node) {
+  if (!node) return true;
+  if (node->type == NODE_RETURN || node->type == NODE_BREAK || node->type == NODE_CONTINUE)
+    return true;
+  if (node->type == NODE_PROGRAM) {
+    ProgramNode *prog = (ProgramNode *)node;
+    /* compileProgram emits LOAD_IMM8 0 for an empty program. */
+    if (prog->count == 0) return false;
+    return nodeDiscardsResult(prog->statements[prog->count - 1]);
+  }
+  return false;
+}
+
+static void compileDiscardResult(ASTNode *node, Compiler *c) {
+  if (!node) return;
+  compileNode(node, c);
+  if (!nodeDiscardsResult(node))
+    emitByte(c, OP_POP);
+}
+
+/*
+ * Statement-position IF: each branch leaves no value on the stack.
+ * This avoids materializing and popping the implicit false value
+ * and avoids an unconditional jump after a final branch when no
+ * alternative follows.
+ */
+static void compileIfDiscard(ASTNode *node, Compiler *c) {
+  IfNode *n = (IfNode *)node;
+  int endJumps[n->elifCount + 2];
+  int endJumpCount = 0;
+  bool hasElse = n->elseExpr != NULL;
+
+  int toNext = emitJumpIfFalse(c, n->condition);
+  compileDiscardResult(n->thenExpr, c);
+
+  if (n->elifCount > 0 || hasElse) {
+    setPosFromNode(c, node);
+    endJumps[endJumpCount++] = emitJump(c, OP_JUMP);
+    patchJump(c, toNext);
+  } else {
+    patchJump(c, toNext);
+  }
+
+  for (size_t i = 0; i < n->elifCount; i++) {
+    toNext = emitJumpIfFalse(c, n->elifConds[i]);
+    compileDiscardResult(n->elifExprs[i], c);
+
+    if (i + 1 < n->elifCount || hasElse) {
+      setPosFromNode(c, node);
+      endJumps[endJumpCount++] = emitJump(c, OP_JUMP);
+      patchJump(c, toNext);
+    } else {
+      patchJump(c, toNext);
+    }
+  }
+
+  if (hasElse) {
+    compileDiscardResult(n->elseExpr, c);
+  }
+
+  for (int i = 0; i < endJumpCount; i++)
+    patchJump(c, endJumps[i]);
+}
+
 static void compileWhile(ASTNode *node, Compiler *c) {
   WhileNode *wn = (WhileNode *)node;
 
@@ -1246,6 +1444,7 @@ static void compileFunction(ASTNode *node, Compiler *c) {
   fc.isFunction = true;
   fc.funcName = fn->name;
   fc.funcObj = (Object*)func;
+  fc.funcParamCount = fn->paramCount;
 
   fc.chunk->filename = c->filename;
   fc.chunk->sourcetext = c->sourcetext;
@@ -1256,6 +1455,7 @@ static void compileFunction(ASTNode *node, Compiler *c) {
   for (size_t i = 0; i < fn->paramCount; i++) {
     if (addLocal(&fc, fn->params[i], true, false) < 0) {
       compileError(c, node, "Too many local variables (max 256).");
+      freeFastOps(&fc);
       freeChunk(fc.chunk);
       freeObject((Object *)func);
       return;
@@ -1269,6 +1469,9 @@ static void compileFunction(ASTNode *node, Compiler *c) {
   
   setPosFromNode(&fc, node);
   emitByte(&fc, OP_HALT);
+
+  specializeFunctionChunk(&fc);
+  freeFastOps(&fc);
 
   func->chunk = fc.chunk;
   func->chunk->selfFunc = func;
@@ -1304,6 +1507,7 @@ static void compileFunction(ASTNode *node, Compiler *c) {
  */
 static void compileTryCatch(ASTNode *node, Compiler *c) {
   TryCatchNode *tn = (TryCatchNode *)node;
+  c->hasTry = true;
   
   setPosFromNode(c, node);
   int catchJump = emitJump(c, OP_TRY_PUSH);
@@ -1353,15 +1557,59 @@ static void compileReturn(ASTNode *node, Compiler *c) {
 
   ReturnNode *ret = (ReturnNode *)node;
 
-  compileNode(ret->expr, c);
-
-  setPosFromNode(c, node);
-
   int forDepth = 0;
 
   for (LoopInfo *l = c->loop; l; l = l->next) {
     if (l->isFor) forDepth++;
   }
+
+  if (c->isFunction && forDepth == 0 && ret->expr) {
+    if (ret->expr->type == NODE_VARACCESS) {
+      VarAccessNode *va = (VarAccessNode *)ret->expr;
+      int slot = resolveLocal(c, va->token.val.s);
+
+      if (slot >= 0) {
+        setPosFromNode(c, node);
+        if (slot == 0)
+          emitFastOp(c, OP_RETURN_LOCAL0);
+        else
+          emitBytes(c, OP_RETURN_LOCAL, (uint8_t)slot);
+        return;
+      }
+    }
+
+    if (ret->expr->type == NODE_BINOP) {
+      BinOpNode *bin = (BinOpNode *)ret->expr;
+      int slot;
+      int8_t imm;
+      bool localConst = (bin->operTok.type == TOK_PLUS || bin->operTok.type == TOK_MINUS) &&
+                        matchLocalIntConst(c, ret->expr, &slot, &imm);
+
+      if (!localConst) {
+        uint8_t fused = 0;
+
+        switch (bin->operTok.type) {
+          case TOK_PLUS: fused = OP_ADD_RETURN; break;
+          case TOK_MINUS: fused = OP_SUB_RETURN; break;
+          case TOK_MUL: fused = OP_MUL_RETURN; break;
+          case TOK_DIV: fused = OP_DIV_RETURN; break;
+          default: break;
+        }
+
+        if (fused) {
+          compileNode(bin->leftNode, c);
+          compileNode(bin->rightNode, c);
+          setPosFromNode(c, node);
+          emitFastOp(c, fused);
+          return;
+        }
+      }
+    }
+  }
+
+  compileNode(ret->expr, c);
+
+  setPosFromNode(c, node);
 
   if (forDepth > 0 && c->isFunction) {
     int tmpSlot = addLocal(c, "$ret_tmp", true, false);
@@ -1478,6 +1726,31 @@ static void compileFunctionCall(ASTNode *node, Compiler *c) {
 
   bool selfCall = isSelfFunctionReference(fc->callee, c);
 
+  if (selfCall && c->funcParamCount == 1 && fc->argCount == 1 &&
+      fc->args[0] && fc->args[0]->type == NODE_BINOP) {
+    BinOpNode *bin = (BinOpNode *)fc->args[0];
+    int slot;
+    int8_t imm;
+
+    if ((bin->operTok.type == TOK_PLUS || bin->operTok.type == TOK_MINUS) &&
+        matchLocalIntConst(c, fc->args[0], &slot, &imm)) {
+      setPosFromNode(c, node);
+      bool slot0 = slot == 0;
+      uint8_t op;
+      if (bin->operTok.type == TOK_PLUS)
+        op = slot0 ? OP_CALL_SELF_ADD_LOCAL0_CONST : OP_CALL_SELF_ADD_LOCAL_CONST;
+      else
+        op = slot0 ? OP_CALL_SELF_SUB_LOCAL0_CONST : OP_CALL_SELF_SUB_LOCAL_CONST;
+      if (slot0)
+        emitFastOp(c, op);
+      else
+        emitByte(c, op);
+      if (!slot0) emitByte(c, (uint8_t)slot);
+      emitByte(c, (uint8_t)imm);
+      return;
+    }
+  }
+
   if (!selfCall) {
     compileNode(fc->callee, c);
   }
@@ -1518,10 +1791,17 @@ static void compileProgram(ASTNode *node, Compiler *c) {
   }
 
   for (size_t i = 0; i < prog->count; i++) {
-    compileNode(prog->statements[i], c);
-
-    if (i < prog->count - 1) 
-      emitByte(c, OP_POP);
+    if (i < prog->count - 1) {
+      ASTNode *stmt = prog->statements[i];
+      if (stmt && stmt->type == NODE_IF) {
+        compileIfDiscard(stmt, c);
+      } else {
+        compileNode(stmt, c);
+        emitByte(c, OP_POP);
+      }
+    } else {
+      compileNode(prog->statements[i], c);
+    }
   }
 }
 
@@ -1776,6 +2056,14 @@ void disassembleChunk(Chunk *chunk, const char *name) {
       case OP_SUB: printf("OP_SUB\n"); break;
       case OP_MUL: printf("OP_MUL\n"); break;
       case OP_DIV: printf("OP_DIV\n"); break;
+      case OP_ADD_RETURN: printf("OP_ADD_RETURN\n"); break;
+      case OP_SUB_RETURN: printf("OP_SUB_RETURN\n"); break;
+      case OP_MUL_RETURN: printf("OP_MUL_RETURN\n"); break;
+      case OP_DIV_RETURN: printf("OP_DIV_RETURN\n"); break;
+      case OP_ADD_RETURN_FAST: printf("OP_ADD_RETURN_FAST\n"); break;
+      case OP_SUB_RETURN_FAST: printf("OP_SUB_RETURN_FAST\n"); break;
+      case OP_MUL_RETURN_FAST: printf("OP_MUL_RETURN_FAST\n"); break;
+      case OP_DIV_RETURN_FAST: printf("OP_DIV_RETURN_FAST\n"); break;
       case OP_POW: printf("OP_POW\n"); break;
       case OP_EQ: printf("OP_EQ\n"); break;
       case OP_NE: printf("OP_NE\n"); break;
@@ -1794,14 +2082,14 @@ void disassembleChunk(Chunk *chunk, const char *name) {
       case OP_FOR_PREP: printf("OP_FOR_PREP\n"); break;
 
       case OP_FOR_ITER: {
-        uint8_t hi = chunk->code[++i], lo = chunk->code[++i];
-        printf("OP_FOR_ITER %d\n", (int16_t)((hi << 8) | lo));
+        uint8_t lo = chunk->code[++i], hi = chunk->code[++i];
+        printf("OP_FOR_ITER %d\n", (int16_t)(((uint16_t)hi << 8) | lo));
         break;
       }
 
       case OP_TRY_PUSH: {
-        uint8_t hi = chunk->code[++i], lo = chunk->code[++i];
-        printf("OP_TRY_PUSH %d\n", (int16_t)((hi << 8) | lo));
+        uint8_t lo = chunk->code[++i], hi = chunk->code[++i];
+        printf("OP_TRY_PUSH %d\n", (int16_t)(((uint16_t)hi << 8) | lo));
         break;
       }
 
@@ -1816,9 +2104,36 @@ void disassembleChunk(Chunk *chunk, const char *name) {
       }
       case OP_CALL: printf("OP_CALL %u\n", chunk->code[++i]); break;
       case OP_CALL_SELF: printf("OP_CALL_SELF %u\n", chunk->code[++i]); break;
+      case OP_CALL_SELF_ADD_LOCAL_CONST: {
+        uint8_t slot = chunk->code[++i];
+        int imm = (int)(int8_t)chunk->code[++i];
+        printf("OP_CALL_SELF_ADD_LOCAL_CONST %u %d\n", slot, imm);
+        break;
+      }
+      case OP_CALL_SELF_SUB_LOCAL_CONST: {
+        uint8_t slot = chunk->code[++i];
+        int imm = (int)(int8_t)chunk->code[++i];
+        printf("OP_CALL_SELF_SUB_LOCAL_CONST %u %d\n", slot, imm);
+        break;
+      }
+      case OP_CALL_SELF_ADD_LOCAL0_CONST:
+        printf("OP_CALL_SELF_ADD_LOCAL0_CONST %d\n", (int)(int8_t)chunk->code[++i]);
+        break;
+      case OP_CALL_SELF_SUB_LOCAL0_CONST:
+        printf("OP_CALL_SELF_SUB_LOCAL0_CONST %d\n", (int)(int8_t)chunk->code[++i]);
+        break;
+      case OP_CALL_SELF_ADD_LOCAL0_CONST_FAST:
+        printf("OP_CALL_SELF_ADD_LOCAL0_CONST_FAST %d\n", (int)(int8_t)chunk->code[++i]);
+        break;
+      case OP_CALL_SELF_SUB_LOCAL0_CONST_FAST:
+        printf("OP_CALL_SELF_SUB_LOCAL0_CONST_FAST %d\n", (int)(int8_t)chunk->code[++i]);
+        break;
       case OP_BREAK: printf("OP_BREAK\n"); break;
       case OP_CONTINUE: printf("OP_CONTINUE\n"); break;
       case OP_RETURN: printf("OP_RETURN\n"); break;
+      case OP_RETURN_LOCAL: printf("OP_RETURN_LOCAL %u\n", chunk->code[++i]); break;
+      case OP_RETURN_LOCAL0: printf("OP_RETURN_LOCAL0\n"); break;
+      case OP_RETURN_LOCAL0_FAST: printf("OP_RETURN_LOCAL0_FAST\n"); break;
       case OP_HALT: printf("OP_HALT\n"); break;
       case OP_LOAD_LOCAL:  printf("OP_LOAD_LOCAL  %u\n", chunk->code[++i]); break;
       case OP_STORE_LOCAL: printf("OP_STORE_LOCAL %u\n", chunk->code[++i]); break;
@@ -1840,13 +2155,13 @@ void disassembleChunk(Chunk *chunk, const char *name) {
       }
 
       case OP_JUMP: {
-        uint8_t hi = chunk->code[++i], lo = chunk->code[++i];
-        printf("OP_JUMP %d\n", (int16_t)((hi << 8) | lo)); break;
+        uint8_t lo = chunk->code[++i], hi = chunk->code[++i];
+        printf("OP_JUMP %d\n", (int16_t)(((uint16_t)hi << 8) | lo)); break;
       }
 
       case OP_JUMP_IF_FALSE: {
-        uint8_t hi = chunk->code[++i], lo = chunk->code[++i];
-        printf("OP_JUMP_IF_FALSE %d\n", (int16_t)((hi << 8) | lo)); break;
+        uint8_t lo = chunk->code[++i], hi = chunk->code[++i];
+        printf("OP_JUMP_IF_FALSE %d\n", (int16_t)(((uint16_t)hi << 8) | lo)); break;
       }
 
       case OP_JUMP_IF_LOCAL_LT_CONST:
@@ -1857,13 +2172,30 @@ void disassembleChunk(Chunk *chunk, const char *name) {
       case OP_JUMP_IF_LOCAL_NE_CONST: {
         uint8_t slot = chunk->code[++i];
         int imm = (int)(int8_t)chunk->code[++i];
-        uint8_t hi = chunk->code[++i], lo = chunk->code[++i];
+        uint8_t lo = chunk->code[++i], hi = chunk->code[++i];
         const char *name = op == OP_JUMP_IF_LOCAL_LT_CONST ? "LT" :
                            op == OP_JUMP_IF_LOCAL_GT_CONST ? "GT" :
                            op == OP_JUMP_IF_LOCAL_LTE_CONST ? "LTE" :
                            op == OP_JUMP_IF_LOCAL_GTE_CONST ? "GTE" :
                            op == OP_JUMP_IF_LOCAL_EQ_CONST ? "EQ" : "NE";
-        printf("OP_JUMP_IF_LOCAL_%s_CONST %u %d %d\n", name, slot, imm, (int16_t)((hi << 8) | lo));
+        printf("OP_JUMP_IF_LOCAL_%s_CONST %u %d %d\n", name, slot, imm, (int16_t)(((uint16_t)hi << 8) | lo));
+        break;
+      }
+
+      case OP_JUMP_IF_LOCAL0_LT_CONST:
+      case OP_JUMP_IF_LOCAL0_GT_CONST:
+      case OP_JUMP_IF_LOCAL0_LTE_CONST:
+      case OP_JUMP_IF_LOCAL0_GTE_CONST:
+      case OP_JUMP_IF_LOCAL0_EQ_CONST:
+      case OP_JUMP_IF_LOCAL0_NE_CONST: {
+        int imm = (int)(int8_t)chunk->code[++i];
+        uint8_t lo = chunk->code[++i], hi = chunk->code[++i];
+        const char *name = op == OP_JUMP_IF_LOCAL0_LT_CONST ? "LT" :
+                           op == OP_JUMP_IF_LOCAL0_GT_CONST ? "GT" :
+                           op == OP_JUMP_IF_LOCAL0_LTE_CONST ? "LTE" :
+                           op == OP_JUMP_IF_LOCAL0_GTE_CONST ? "GTE" :
+                           op == OP_JUMP_IF_LOCAL0_EQ_CONST ? "EQ" : "NE";
+        printf("OP_JUMP_IF_LOCAL0_%s_CONST %d %d\n", name, imm, (int16_t)(((uint16_t)hi << 8) | lo));
         break;
       }
 
