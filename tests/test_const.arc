@@ -96,14 +96,37 @@ assert_true(typeof(float_val) == "float", "CONSTVAL float type")
 assert_true(typeof(string_val) == "string", "CONSTVAL string type")
 assert_true(typeof(list_val) == "list", "CONSTVAL list type")
 
-# CONSTVAL redeclaration
+# a constant cannot be declared again, neither as a constant nor as a variable
 CONSTVAL x_val = 1
-CONSTVAL x_val = 2
-assert_eq(x_val, 2, "CONSTVAL redeclaration")
+VAR rejected = 0
+TRY
+  CONSTVAL x_val = 2
+CATCH e THEN
+  rejected = rejected + 1
+END
+TRY
+  VAR x_val = 3
+CATCH e THEN
+  rejected = rejected + 1
+END
+assert_eq(rejected, 2, "constant redeclaration is rejected")
+assert_eq(x_val, 1, "constant keeps its value")
 
-# VAR cannot shadow CONSTVAL in same scope
-CONSTVAL shadow = 10
-VAR shadow = 20
-assert_eq(shadow, 20, "VAR can shadow CONSTVAL")
+# the same declaration may run many times
+FOR n IN [1, 2, 3] THEN
+  CONSTVAL per_iteration = n * 10
+END
+assert_eq(per_iteration, 30, "CONSTVAL in a loop body")
+
+# a DO block may shadow a constant
+FN shadow_in_do() THEN
+  CONSTVAL k = 1
+  DO
+    VAR k = 2
+    assert_eq(k, 2, "shadowed in DO")
+  END
+  RETURN k
+END
+assert_eq(shadow_in_do(), 1, "outer constant after DO")
 
 print("test_const.arc passed\n")

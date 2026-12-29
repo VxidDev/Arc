@@ -1,28 +1,34 @@
 #!/bin/bash
-# test_warnings.sh — verify compiler warnings fire correctly
-# Each test checks that a specific warning text appears in stderr
+# test_warnings.sh — verify compiler diagnostics and the exit code that goes with them
 
-ARC=./arc
+ARC=${ARC:-./arc}
 PASS=0
 FAIL=0
 
-check_warning() {
+# check_diagnostic <label> <code> <expected text> <expected exit code>
+check_diagnostic() {
   local label="$1"
   local code="$2"
   local expected="$3"
+  local expected_rc="$4"
 
   tmpfile=$(mktemp /tmp/test_warn_XXXXXX.arc)
   printf '%s\n' "$code" > "$tmpfile"
-  output=$($ARC "$tmpfile" 2>&1)
+  output=$(timeout 20 "$ARC" "$tmpfile" 2>&1)
   rc=$?
   rm -f "$tmpfile"
 
-  if echo "$output" | grep -q "$expected"; then
+  if [ "$rc" -ne "$expected_rc" ]; then
+    printf "  \033[31mFAIL\033[0m  %s\n" "$label"
+    echo "    expected exit code $expected_rc, got $rc"
+    echo "    output: $output"
+    FAIL=$((FAIL+1))
+  elif echo "$output" | grep -q "$expected"; then
     printf "  \033[32mPASS\033[0m  %s\n" "$label"
     PASS=$((PASS+1))
   else
     printf "  \033[31mFAIL\033[0m  %s\n" "$label"
-    echo "    expected warning containing: $expected"
+    echo "    expected message containing: $expected"
     echo "    got: $output"
     FAIL=$((FAIL+1))
   fi
@@ -35,7 +41,7 @@ check_no_warning() {
 
   tmpfile=$(mktemp /tmp/test_warn_XXXXXX.arc)
   printf '%s\n' "$code" > "$tmpfile"
-  output=$($ARC "$tmpfile" 2>&1)
+  output=$(timeout 20 "$ARC" "$tmpfile" 2>&1)
   rc=$?
   rm -f "$tmpfile"
 
@@ -55,24 +61,39 @@ check_no_warning() {
   fi
 }
 
-echo "Testing compiler warnings:"
+echo "Testing compiler diagnostics:"
 echo ""
 
-# warnings that should fire
-check_warning \
-  "BREAK outside loop warns" \
+# compile errors
+check_diagnostic \
+  "BREAK outside loop is an error" \
   "BREAK" \
-  "'BREAK' used outside of a loop"
+  "'BREAK' used outside of a loop" \
+  1
 
-check_warning \
-  "CONTINUE outside loop warns" \
+check_diagnostic \
+  "CONTINUE outside loop is an error" \
   "CONTINUE" \
-  "'CONTINUE' used outside of a loop"
+  "'CONTINUE' used outside of a loop" \
+  1
 
-check_warning \
+check_diagnostic \
+  "BREAK in a function called from a loop is an error" \
+  'WHILE 1 THEN
+  FN f() THEN
+    BREAK
+  END
+  f()
+END' \
+  "'BREAK' used outside of a loop" \
+  1
+
+# warnings that should fire
+check_diagnostic \
   "RETURN outside function warns" \
   "RETURN 42" \
-  "'RETURN' used outside of a function"
+  "'RETURN' used outside of a function" \
+  0
 
 # warnings that should NOT fire
 check_no_warning \

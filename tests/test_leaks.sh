@@ -1,13 +1,13 @@
 #!/bin/bash
 # test_leaks.sh — verify allocation-heavy cleanup paths do not leak
-# Requires an ASan/UBSan debug build: make clean && make debug
+# Requires an ASan/UBSan debug build; 'make test-leaks' builds one and runs this
 
 ARC=${ARC:-./arc}
 PASS=0
 FAIL=0
 
 if ! nm "$ARC" 2>/dev/null | grep -q '__asan_init'; then
-  echo "test_leaks.sh needs an ASan build; run 'make clean && make debug' first." >&2
+  echo "test_leaks.sh needs an ASan build; use 'make test-leaks'." >&2
   exit 2
 fi
 
@@ -134,6 +134,68 @@ VAR n = make_nodes()
 IF n != 1100 THEN
   RuntimeError("bad node count")
 END
+print("ok")'
+
+run_case \
+  "file objects are reference counted" \
+  "ok" \
+  'FN f() THEN
+  VAR a = open_file("/dev/null", "r")
+  VAR b = a
+  close_file(a)
+  close_file(b)
+  VAR never_closed = open_file("/dev/null", "r")
+  RETURN 1
+END
+f()
+f()
+print("ok")'
+
+run_case \
+  "exit() from nested frames releases everything" \
+  "leaving" \
+  'IMPORT "__sys"
+CLASS C
+  VAR data = [1, [2, 3]]
+  FN go(self, l) THEN
+    TRY
+      print("leaving")
+      exit(3)
+    CATCH e THEN
+    END
+  END
+END
+VAR c = C()
+c.go(c, [1, 2])' \
+  1
+
+run_case \
+  "BREAK and CONTINUE out of TRY do not leak" \
+  "ok" \
+  'FN f() THEN
+  FOR x IN [[1], [2], [3], [4]] THEN
+    TRY
+      VAR held = [x]
+      IF x[0] == 2 THEN CONTINUE END
+      IF x[0] == 3 THEN BREAK END
+    CATCH e THEN
+    END
+  END
+  RETURN 1
+END
+f()
+print("ok")'
+
+run_case \
+  "deeply nested lists are freed without recursion" \
+  "ok" \
+  'VAR l = []
+VAR i = 0
+WHILE i < 100000 THEN
+  l = [l]
+  i = i + 1
+END
+l = 0
 print("ok")'
 
 echo ""
