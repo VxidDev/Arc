@@ -1,8 +1,17 @@
 CC = gcc
 
 SRC_DIR = src
-BUILD_DIR = build
+BUILD_ROOT = build
 TARGET = arc
+
+# Every configuration (dev, debug, release, profile) has its own directory, so
+# switching between them never mixes objects. ./arc is a copy of the last one built.
+CONFIG ?= dev
+BUILD_DIR = $(BUILD_ROOT)/$(CONFIG)
+BIN = $(BUILD_DIR)/$(TARGET)
+
+# NATIVE=1 tunes for this machine. The result may not run on older CPUs.
+NATIVE ?= 0
 
 PREFIX ?= /usr
 BINDIR = $(DESTDIR)$(PREFIX)/bin
@@ -33,8 +42,6 @@ CFLAGS_RELEASE = \
   $(BASE_FLAGS) \
   -O3 \
   -flto=auto \
-  -march=native \
-  -mtune=native \
   -ffunction-sections \
   -fdata-sections \
   -fno-semantic-interposition \
@@ -46,6 +53,10 @@ CFLAGS_RELEASE = \
   -fno-asynchronous-unwind-tables \
 	-falign-functions=16 \
   -falign-loops=16
+
+ifeq ($(NATIVE),1)
+  CFLAGS_RELEASE += -march=native -mtune=native
+endif
 
 LDFLAGS_RELEASE = \
   -flto=auto \
@@ -68,9 +79,23 @@ else
 endif
 
 CLIB_MODULES = json net
-CLIB_TARGETS = $(foreach mod,$(CLIB_MODULES),$(CLIB_SRC_DIR)/$(mod)/build/libarc$(mod).so)
 
-TEST_FILES := $(wildcard tests/*.arc)
+CFLAGS_dev = $(CFLAGS_DEV)
+CFLAGS_debug = $(CFLAGS_DEBUG)
+CFLAGS_release = $(CFLAGS_RELEASE)
+CFLAGS_profile = $(CFLAGS_PROFILE)
+LDFLAGS_dev = $(LDFLAGS_DEV)
+LDFLAGS_debug = $(LDFLAGS_DEBUG)
+LDFLAGS_release = $(LDFLAGS_RELEASE)
+LDFLAGS_profile = $(LDFLAGS_PROFILE)
+
+CFLAGS = $(CFLAGS_$(CONFIG)) $(EXTRA_CFLAGS)
+LDFLAGS = $(LDFLAGS_$(CONFIG)) $(EXTRA_LDFLAGS)
+
+# The library tests run against, laid out like an installed one but pointing at
+# this checkout.
+TEST_LIB_DIR = $(CURDIR)/$(BUILD_ROOT)/test-lib
+TEST_ENV = ARC=./$(BIN) ARC_LIB_DIR="$(TEST_LIB_DIR)"
 
 V ?= 0
 
@@ -83,40 +108,24 @@ endif
 ECHO = @echo
 INSTALL_LIB_DIR = $(DESTDIR)$(ARC_LIB_DIR)
 
-.PHONY: all dev debug release install dev-install debug-install release-install uninstall clean test test-leaks profile
+.PHONY: all dev debug release profile select install dev-install debug-install release-install \
+	uninstall clean test test-clib test-leaks test-lib dev-libs debug-libs release-libs install-libs FORCE
 
 EXTRA_CFLAGS ?=
 EXTRA_LDFLAGS ?=
 
 all: dev
 
-dev: CFLAGS = $(CFLAGS_DEV) $(EXTRA_CFLAGS)
-dev: LDFLAGS = $(LDFLAGS_DEV) $(EXTRA_LDFLAGS)
-dev: $(TARGET)
+dev debug release profile:
+	$(Q)$(MAKE) --no-print-directory CONFIG=$@ select
 
-profile: CFLAGS = $(CFLAGS_PROFILE) $(EXTRA_CFLAGS)
-profile: LDFLAGS = $(LDFLAGS_PROFILE) $(EXTRA_LDFLAGS)
-profile: $(TARGET)
+select: $(BIN)
+	$(Q)cmp -s $(BIN) $(TARGET) || { cp $(BIN) $(TARGET).new && mv -f $(TARGET).new $(TARGET); }
 
-debug: CFLAGS = $(CFLAGS_DEBUG) $(EXTRA_CFLAGS)
-debug: LDFLAGS = $(LDFLAGS_DEBUG) $(EXTRA_LDFLAGS)
-debug: $(TARGET)
-
-release: CFLAGS = $(CFLAGS_RELEASE) $(EXTRA_CFLAGS)
-release: LDFLAGS = $(LDFLAGS_RELEASE) $(EXTRA_LDFLAGS)
-release: $(TARGET)
-
-$(CLIB_SRC_DIR)/%/build/libarc%.so:
-	$(Q)$(MAKE) -C $(CLIB_SRC_DIR)/$*
-
-release-libs: CFLAGS = $(CFLAGS_RELEASE)
-release-libs: $(CLIB_TARGETS)
-
-debug-libs: CFLAGS = $(CFLAGS_DEBUG)
-debug-libs: $(CLIB_TARGETS)
-
-dev-libs: CFLAGS = $(CFLAGS_DEV)
-dev-libs: $(CLIB_TARGETS)
+dev-libs debug-libs release-libs:
+	$(Q)for mod in $(CLIB_MODULES); do \
+		$(MAKE) -C $(CLIB_SRC_DIR)/$$mod $(@:-libs=) NATIVE=$(NATIVE) || exit 1; \
+	done
 
 install-libs:
 	$(ECHO) "Installing Arc standard library..."
@@ -124,10 +133,10 @@ install-libs:
 	
 	$(MAKE) release-libs
 	
-	$(Q)cp stdlib/clib/net/axionetd/*.so $(INSTALL_LIB_DIR)/clib/ 2>/dev/null || true
+	$(Q)cp stdlib/clib/net/build/*.so $(INSTALL_LIB_DIR)/clib/
 	$(Q)cp stdlib/clib/ui/build/*.so $(INSTALL_LIB_DIR)/clib/ 2>/dev/null || true
 	$(Q)cp stdlib/clib/mixer/build/*.so $(INSTALL_LIB_DIR)/clib/ 2>/dev/null || true
-	$(Q)cp stdlib/clib/json/build/*.so $(INSTALL_LIB_DIR)/clib/ 2>/dev/null || true
+	$(Q)cp stdlib/clib/json/build/*.so $(INSTALL_LIB_DIR)/clib/
 	$(Q)cp stdlib/clib/image/build/*.so $(INSTALL_LIB_DIR)/clib/ 2>/dev/null || true
 	
 	$(Q)install -d $(INSTALL_LIB_DIR)/include/axionetd
@@ -135,61 +144,51 @@ install-libs:
 	
 	$(Q)find stdlib -name "*.arc" -exec install -Dm644 {} $(INSTALL_LIB_DIR)/{} \;
 
-$(TARGET): $(OBJ)
+$(BIN): $(OBJ)
 	$(Q)$(CC) $(OBJ) -o $@ $(LDFLAGS) $(LDLIBS)
 
-$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
+$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c $(BUILD_DIR)/flags
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(CC) $(CFLAGS) -c $< -o $@
 
-dev-install: dev
-	$(ECHO) "Installing DEV -> $(BINDIR)"
-	$(Q)install -Dm755 $(TARGET) $(BINDIR)/$(TARGET)
+# Rewritten only when the compiler or its flags change, which rebuilds everything.
+$(BUILD_DIR)/flags: FORCE
+	$(Q)mkdir -p $(BUILD_DIR)
+	$(Q)printf '%s\n' '$(CC) $(CFLAGS) $(LDFLAGS)' > $@.new
+	$(Q)if cmp -s $@.new $@; then rm -f $@.new; else mv $@.new $@; fi
 
-debug-install: debug
-	$(ECHO) "Installing DEBUG -> $(BINDIR)"
-	$(Q)install -Dm755 $(TARGET) $(BINDIR)/$(TARGET)
+dev-install debug-install: %-install: %
+	$(ECHO) "Installing $* -> $(BINDIR)"
+	$(Q)install -Dm755 $(BUILD_ROOT)/$*/$(TARGET) $(BINDIR)/$(TARGET)
 
 release-install: release
-	$(ECHO) "Installing RELEASE -> $(BINDIR)"
-	$(Q)install -Dm755 $(TARGET) $(BINDIR)/$(TARGET)
+	$(ECHO) "Installing release -> $(BINDIR)"
+	$(Q)install -Dm755 $(BUILD_ROOT)/release/$(TARGET) $(BINDIR)/$(TARGET)
 	$(Q)$(MAKE) install-libs
 
-test: dev
-	$(Q)passed=0; failed=0; skipped=0; warn_failed=0; \
-	for f in $(TEST_FILES); do \
-		name=$$(basename "$$f"); \
-		output=$$(timeout 3 ./$(TARGET) "$$f" 2>&1); \
-		rc=$$?; \
-		if [ $$rc -eq 124 ]; then \
-			printf "  \033[33mSKIP\033[0m  %s (timeout)\n" "$$name"; \
-			skipped=$$((skipped+1)); \
-			continue; \
-		fi; \
-		if echo "$$output" | grep -q "passed"; then \
-			printf "  \033[32mPASS\033[0m  %s\n" "$$name"; \
-			passed=$$((passed+1)); \
-		elif [ $$rc -ne 0 ] || echo "$$output" | grep -q "Runtime Error\|FAIL"; then \
-			printf "  \033[31mFAIL\033[0m  %s\n" "$$name"; \
-			echo "$$output" | sed 's/^/        /'; \
-			failed=$$((failed+1)); \
-		else \
-			printf "  \033[33mSKIP\033[0m  %s\n" "$$name"; \
-			skipped=$$((skipped+1)); \
-		fi; \
-	done; \
-	echo ""; \
-	printf "  %d passed, %d failed, %d skipped\n" "$$passed" "$$failed" "$$skipped"; \
-	echo ""; \
-	bash tests/test_warnings.sh || warn_failed=1; \
-	if [ $$failed -ne 0 ] || [ $$warn_failed -ne 0 ]; then \
-		exit 1; \
-	fi
+test-lib:
+	$(Q)mkdir -p $(TEST_LIB_DIR)/clib
+	$(Q)ln -sfn $(CURDIR)/stdlib $(TEST_LIB_DIR)/stdlib
 
-test-leaks:
-	$(Q)$(MAKE) clean V=$(V)
-	$(Q)$(MAKE) debug V=$(V)
-	$(Q)bash tests/test_leaks.sh
+# Loaded by tests/test_c_tools.arc and tests/test_pointer.arc.
+lib.so: tests/lib.c
+	$(Q)$(CC) -shared -fPIC -I. -Iinclude -o $@ $<
+
+test: dev test-lib lib.so
+	$(Q)status=0; \
+	$(TEST_ENV) bash tests/run_tests.sh || status=1; \
+	$(TEST_ENV) bash tests/test_warnings.sh || status=1; \
+	$(TEST_ENV) bash tests/test_cli.sh || status=1; \
+	exit $$status
+
+# Needs libcurl and yyjson.
+test-clib: dev test-lib dev-libs
+	$(Q)cp $(CLIB_SRC_DIR)/json/build/*.so $(CLIB_SRC_DIR)/net/build/*.so $(TEST_LIB_DIR)/clib/
+	$(Q)$(TEST_ENV) CC="$(CC)" bash tests/test_clib.sh
+
+test-leaks: test-lib
+	$(Q)$(MAKE) --no-print-directory CONFIG=debug $(BUILD_ROOT)/debug/$(TARGET)
+	$(Q)ARC=./$(BUILD_ROOT)/debug/$(TARGET) ARC_LIB_DIR="$(TEST_LIB_DIR)" bash tests/test_leaks.sh
 
 install: release-install
 
@@ -197,6 +196,6 @@ uninstall:
 	$(Q)rm -f $(BINDIR)/$(TARGET)
 
 clean:
-	$(Q)rm -rf $(BUILD_DIR) $(TARGET)
+	$(Q)rm -rf $(BUILD_ROOT) $(TARGET)
 
 -include $(OBJ:.o=.d)

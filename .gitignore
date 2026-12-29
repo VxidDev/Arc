@@ -1,3 +1,6 @@
+# build output
+build/
+
 # benchmarking
 gen*.py
 py.py 
