@@ -33,7 +33,9 @@ make debug
 **Release build - what you ship:**
 ```bash
 make release
-# gives you -O3 -flto=auto -march=native -mtune=native + section GC
+# gives you -O3 -flto=auto + section GC
+make release NATIVE=1
+# also tunes for this machine (-march=native); may not run on older CPUs
 ```
 
 **Profile build - for `gprof`:**
@@ -41,6 +43,8 @@ make release
 make profile
 # gives you -O2 -g -pg
 ```
+
+Each kind of build keeps its files in its own directory (`build/dev`, `build/release`, ...), so you can switch without `make clean`. `./arc` is always the one you built last. Changing flags rebuilds what is needed.
 
 You can add your own flags:
 ```bash
@@ -91,7 +95,7 @@ Examples:
 ./arc -c 'print(argv)' -- arg1 arg2   # script args after --
 ```
 
-**Diagnostics:** Errors are red and show file, line, column, the source line, and a `^` caret under the problem. Warnings are yellow, they do not stop the build, and they also show file, line, column and a snippet. You will see warnings for `BREAK` or `CONTINUE` outside a loop, `RETURN` outside a function, and for unknown operators.
+**Diagnostics:** Errors are red and show file, line, column, the source line, and a `^` caret under the problem. Warnings are yellow, they do not stop the build, and they also show file, line, column and a snippet. You will see warnings for `RETURN` outside a function and for unknown operators. A script that fails, whether from a syntax, compile, or runtime error, exits with code 1.
 
 ## Install
 
@@ -120,7 +124,7 @@ sudo make uninstall
 make clean
 ```
 
-The binary needs `libffi` at runtime. The installed stdlib lives in `$PREFIX/share/arc/lib`. When you write `IMPORT "@math.arc"` or `IMPORT "@stdlib/json/json.arc"`, that is where it looks.
+The binary needs `libffi` at runtime. The installed stdlib lives in `$PREFIX/share/arc/lib`. When you write `IMPORT "@math.arc"` or `IMPORT "@stdlib/json/json.arc"`, that is where it looks. Set the `ARC_LIB_DIR` environment variable to use another directory.
 
 ## Testing
 
@@ -128,20 +132,20 @@ The binary needs `libffi` at runtime. The installed stdlib lives in `$PREFIX/sha
 make test
 ```
 
-This builds `dev` if needed and then runs two things:
+This builds `dev` if needed and runs everything against the `stdlib` in this checkout, not the installed one:
 
-1. Every `tests/*.arc` file - prints `PASS` in green, `FAIL` in red with the error, or `SKIP` in yellow.
-   * `PASS` means the file printed `passed`.
-   * `FAIL` means non-zero exit or it saw `Runtime Error` or `FAIL` in output.
-   * `SKIP` means a native lib was not built. This happens for `test_clib_image`, `test_clib_mixer`, `test_clib_ui`, and `test_c_tools`.
-   * `test_clib_net` needs a live Beeceptor endpoint. Offline it fails with HTML instead of JSON - that is expected.
+1. `tests/run_tests.sh` runs the `tests/*.arc` files, several at a time.
+   * `PASS` means the file exited with `0` and printed `passed`.
+   * `FAIL` means anything else, including a crash after printing `passed` and a timeout (20 seconds, change it with `TEST_TIMEOUT`).
+   * `SKIP` is only used for the four `test_clib_*.arc` files. They open windows, play audio, or need the network, so run them by hand.
+2. `tests/test_warnings.sh` checks compiler errors and warnings (`BREAK`, `CONTINUE`, `RETURN` in the wrong place).
+3. `tests/test_cli.sh` checks exit codes, error locations, interactive mode, and very deeply nested input.
 
-2. `tests/test_warnings.sh` - six checks:
-   * `BREAK` outside a loop warns, inside does not
-   * `CONTINUE` outside a loop warns, inside does not
-   * `RETURN` outside a function warns, inside does not
+The native JSON parser and the web server's request parser have their own target. It needs `libcurl` and `yyjson`:
 
-The harness caps hanging UI tests with a 3 second timeout. If a test times out it is counted as `SKIP (timeout)` so `make test` does not hang on headless machines.
+```bash
+make test-clib
+```
 
 Leak regression checks require an ASan/UBSan debug build:
 
@@ -149,7 +153,7 @@ Leak regression checks require an ASan/UBSan debug build:
 make test-leaks
 ```
 
-This rebuilds the debug binary and runs `tests/test_leaks.sh`, which checks caught-exception, frame-unwind, class-instance, and pool-overflow cleanup paths under LeakSanitizer. Rebuild another target (for example `make clean && make release`) when you are done.
+This builds the debug binary in `build/debug`, leaves `./arc` alone, and runs `tests/test_leaks.sh`, which checks caught-exception, frame-unwind, class-instance, and pool-overflow cleanup paths under LeakSanitizer.
 
 ## Where to Go Next
 

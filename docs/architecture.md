@@ -23,7 +23,7 @@ The `Lexer` holds `text`, `textLen`, `filename`, `pos`, and `currChar`. `initLex
 * `=` → `makeEqualsToken` - `=` or `==`
 * `<` `>` → `makeLessThanToken` / `makeGreaterThanToken` - `<`, `<=`, `>`, `>=`
 * `+ - * / ^ ( ) [ ] { } : , .` → single char tokens
-* digit → `makeNumberTokenLexer` - scans `0-9` and at most one `.`, copies to a small buffer, then `strtoll` or `strtod` with `ERANGE` handling
+* digit → `makeNumberTokenLexer` - scans `0-9`, at most one `.`, and an optional exponent such as `e5` or `E-3` (which makes it a float), copies to a small buffer, then `strtoll` or `strtod` with `ERANGE` handling
 * letter or `_` → `makeIdentifierLexer` - scans `alnum` and `_`, then `keywordType` does a case insensitive check. It uses a `CASE_MASK 0xDF...` and `loadKeyword64` to compare up to 8 chars without branching.
 
 Keywords are case insensitive, identifiers are not. That check lives only here, so the parser and compiler never worry about case.
@@ -84,9 +84,13 @@ All string literals and variable/function/import names go through `internString`
 
 **Jumps:** `emitJump` writes `OP` and `0xFFFF`, `patchJump` fills the 16 bit offset later, `emitLoop` writes a backward `OP_JUMP`. Jump offsets are encoded little-endian (low byte first) and `patchJump`/`emitLoop` validate that the offset fits in the signed 16-bit operand and report a compile error otherwise. `emitJumpIfFalse` emits fused `OP_JUMP_IF_LOCAL_*_CONST` (or the slot-0 form with no slot byte) when the condition is a local compared with an 8-bit immediate. This is used for `IF` (`JUMP_IF_FALSE` + `JUMP` chains, or no value/jump when statement-position `compileIfDiscard` already discards branch results), `WHILE` (`condition, JUMP_IF_FALSE exit, body, POP, JUMP loopStart`), `FOR` (`FOR_PREP, FOR_ITER, STORE_VAR, body, JUMP loopStart`), `TRY` (`TRY_PUSH catch, body, TRY_POP, JUMP end`), and `BREAK`/`CONTINUE` which are collected in `LoopInfo` and patched.
 
+**AND / OR:** `emitConditionJumps` compiles both to short-circuit jumps. In `IF` and `WHILE` conditions they branch straight to the body or past it; elsewhere `compileBinOp` turns the outcome into `1` or `0`.
+
+**Nesting limits:** `MAX_DEPTH` in the parser and `MAX_COMPILE_DEPTH` in the compiler turn extremely deep input into an error instead of a crash.
+
 **Stack depth:** `computeChunkMaxStack` walks reachable instructions with a work queue and models each opcode's operand stack effect, including jump and catch targets and the fused/return opcodes, to record `Chunk.maxStack` and `maxStackBytes`. Chunks that fail allocation or analysis get `INT_MAX` / `SIZE_MAX` so runtime entry checks fail closed.
 
-**Warnings:** `compileWarn` prints a yellow `Warning:` with file, line, column, the source line, and a `^` caret span. It is used for `BREAK`/`CONTINUE` outside a loop, `RETURN` outside a function, and unknown operators in `compileBinOp`/`compileUnaryOp`.
+**Warnings:** `compileWarn` prints a yellow `Warning:` with file, line, column, the source line, and a `^` caret span. It is used for `RETURN` outside a function and unknown operators in `compileBinOp`/`compileUnaryOp`.
 
 **Chunk lifecycle:** `initChunk` uses `CHUNK_INIT_CAP 256` and `CONST_INIT_CAP 64`, `chunkWrite` grows `code` by `*2`, and `freeChunk` skips static constants (all literal and name constants are static) and releases any non-static constants defensively. If `*err` is set, `compileAST` frees the chunk and returns `NULL`; otherwise it records `maxLocals`, computes `maxStack`, and emits a final `OP_HALT`.
 

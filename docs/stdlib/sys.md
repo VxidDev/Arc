@@ -4,7 +4,7 @@ Native modules register their functions when imported: `IMPORT "__sys"`, `IMPORT
 
 ## System (`__sys`)
 
-- `exit(code)`: Terminates the program with the given integer exit code.
+- `exit(code)`: Terminates the program with the given integer exit code. `CATCH` does not intercept it.
 - `system(command)`: Runs a shell command with C `system` and returns its status as an integer.
 - `getenv(key)`: Returns the environment variable's value as a string, or `""` if it is unset. `key` must be a string.
 - `get_os()`: Returns `"Linux"`, `"MacOS"`, `"Windows"`, or `"Unknown"`.
@@ -23,4 +23,4 @@ Native modules register their functions when imported: `IMPORT "__sys"`, `IMPORT
 
 ## Library Tools (`__lib_tools`)
 
-- `stdlib_path()`: Returns the installed standard library directory as a string.
+- `stdlib_path()`: Returns the standard library directory as a string: the `ARC_LIB_DIR` environment variable if set, otherwise the install location.

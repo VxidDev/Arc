@@ -89,6 +89,7 @@ VAR x = 30      # redeclare, also ok
 
 CONSTVAL y = 10
 y = 20          # runtime error: cannot assign to constant "y"
+VAR y = 30      # name error: cannot redeclare constant "y"
 
 CONSTREF r = someList
 # r = other     # also constant, cannot rebind
@@ -177,7 +178,7 @@ Arc gives you the familiar set:
 
 * **Arithmetic:** `+` `-` `*` `/` `^` (power) and unary `-` and `+`
 * **Comparison:** `==` `!=` `<` `>` `<=` `>=` - each pushes `1` or `0`
-* **Logical:** `AND` `OR` `NOT` (all case insensitive)
+* **Logical:** `AND` `OR` `NOT` (all case insensitive). `AND` binds tighter than `OR`. Both give `1` or `0`, and the right side only runs when the left side does not already decide the result.
 
 Comparisons on numbers use `double` or `int64_t` directly on the `Value` stack for speed. `OP_DIV` checks for `0` and raises `ValueError: Division by zero`. String `+` concatenates, and string `* int` repeats; string growth paths have overflow guards, and an oversized concatenation or repetition raises `ValueError`.
 
@@ -226,11 +227,11 @@ FOR ch IN "Arc" THEN
 END
 ```
 
-`FOR` is compiled to `OP_FOR_PREP` (push iterable, length, index) and `OP_FOR_ITER` (check `index < length`, push item, bump index, or clean up and exit). `BREAK` and `CONTINUE` inside a `FOR` correctly clean up the three values `iterable, length, index` before jumping. Outside any loop they warn and do nothing.
+`FOR` is compiled to `OP_FOR_PREP` (push iterable, length, index) and `OP_FOR_ITER` (check `index` against the saved length and the current one, push item, bump index, or clean up and exit), so shrinking a list inside its own loop is safe. `BREAK` and `CONTINUE` inside a `FOR` correctly clean up the three values `iterable, length, index` before jumping, and leave any `TRY` block they jump out of.
 
 ### BREAK and CONTINUE
 
-They only work inside `WHILE` or `FOR`. The compiler tracks `LoopInfo` and patches `breaks` and `continues` lists. Using them at top level gives a warning that points at the keyword with a caret.
+They only work inside `WHILE` or `FOR`. The compiler tracks `LoopInfo` and patches `breaks` and `continues` lists. Using them outside a loop is a compile error that points at the keyword with a caret.
 
 ### TRY and CATCH
 
@@ -293,6 +294,23 @@ print(nested)  # 12
 
 Under the hood a `DO` node (`NODE_DO`) compiles its body with the same local-slot machinery a function body uses, so the block gets its own locals without a call frame.
 
+### VAR in nested blocks
+
+Inside a function, `IF`, `WHILE`, `FOR`, and `TRY` bodies share the variables around them. `VAR` on a name that already exists there updates that variable, just as it does at the top level. A name first declared in such a body is only visible until the body ends, so declare it before the block if you need it afterwards:
+
+```arc
+FN f(flag) THEN
+    VAR x = 1
+    IF flag THEN
+        VAR x = 2     # updates x
+        VAR y = 3     # gone after END
+    END
+    RETURN x
+END
+```
+
+Only `DO ... END` creates a new variable for a name that already exists. The `CATCH` variable is also separate from any outer variable of the same name inside a function.
+
 ## Imports
 
 ```arc
@@ -302,7 +320,7 @@ IMPORT "__c_tools"
 IMPORT "__sys"
 ```
 
-A path that starts with `@` is looked up in `$PREFIX/share/arc/lib`. A name like `__c_tools` with no slash loads a native module registered in `stdlibModules`. At runtime `OP_IMPORT` first checks native modules, then resolves the file via `resolveImportPath` and compiles it into a new `CallFrame` that shares the global `SymbolTable`.
+A path that starts with `@` is looked up in `$PREFIX/share/arc/lib`, or in the directory named by the `ARC_LIB_DIR` environment variable if it is set. A name like `__c_tools` with no slash loads a native module registered in `stdlibModules`. At runtime `OP_IMPORT` first checks native modules, then resolves the file via `resolveImportPath` and compiles it into a new `CallFrame` that shares the global `SymbolTable`.
 
 Use `--skip-evaluation` if you just want to check that imports and syntax are valid.
 
@@ -312,19 +330,17 @@ Use `--skip-evaluation` if you just want to check that imports and syntax are va
 
  Warnings are for things that are not fatal but probably wrong:
 
- * `BREAK` outside a loop
- * `CONTINUE` outside a loop
  * `RETURN` outside a function
  * unknown binary or unary operator
 
 Warnings are yellow, go to stdout, and include file, line, column and a snippet like:
 
 ```
-Warning: 'BREAK' outside a loop
+Warning: 'RETURN' used outside of a function. This statement will have no effect.
 File tests/foo.arc, line 2, column 1
 
-BREAK
-^^^^^
+RETURN 42
+^^^^^^^^^
 ```
 
 ## Putting It Together

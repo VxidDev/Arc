@@ -30,7 +30,7 @@ Standard library: [I/O](docs/stdlib/io.md) | [Types](docs/stdlib/typing.md) | [P
 
 **Standard library.** File and stream I/O, copy-on-write strings and mutable string buffers, lists, type and property helpers, math, time, sys, JSON in pure Arc and in fast C, plus optional `net`, `mixer`, `ui`, and `image` when you build the clibs.
 
-**Helpful diagnostics.** Errors show file, line, column, the source line, and a caret that points at the problem. The compiler also warns. For example it will warn if you write `BREAK` outside a loop or `RETURN` outside a function, and it will point at the exact spot. Warnings are yellow, they do not stop compilation, and they go to stdout with file and line info.
+**Helpful diagnostics.** Errors show file, line, column, the source line, and a caret that points at the problem. The compiler also warns, for example if you write `RETURN` outside a function, and it will point at the exact spot. Failing scripts exit with a non-zero code. Warnings are yellow, they do not stop compilation, and they go to stdout with file and line info.
 
 **Tooling you expect.** `--version` prints `Arc - version 0.7.0`, `--help` lists flags, `--debug` dumps tokens, AST, and bytecode, `--code` runs a string, and there are flags for float precision, colors, pool size, arena size, last result, and more. Sanitizer builds work with `make debug`.
 
@@ -60,7 +60,7 @@ make release
 ./arc -c 'print("hello from -c")'
 
 # run the test suite
-make test       # builds dev, runs the .arc test suite and 6 warning checks
+make test       # builds dev, runs the test suite against this checkout's stdlib
 
 # install release binary and stdlib
 sudo make install                 # to /usr
@@ -141,9 +141,9 @@ VAL_UNDEF, VAL_NULL, VAL_INT, VAL_FLOAT, VAL_OBJ
 make test
 ```
 
-You will see `PASS` or `FAIL` per file, plus a warning suite. Skipped tests mean you did not build an optional native lib (`image`, `mixer`, `ui`, `c_tools`). `test_clib_net` needs a live Beeceptor endpoint and is expected to fail offline. Warning tests check that `BREAK` or `CONTINUE` outside a loop warns, `RETURN` outside a function warns, and correct uses stay quiet.
+You will see `PASS` or `FAIL` per file, plus checks for compiler diagnostics, exit codes, and interactive mode. A test must exit with `0` and print `passed`; a crash or a timeout is a failure. The four `test_clib_*.arc` files open windows, play audio, or need the network, so they are skipped: run them by hand.
 
-Tests live in `tests/*.arc`. Warning checks live in `tests/test_warnings.sh` and are run by `make test`. Run `make test-leaks` to build the ASan debug binary and execute the LeakSanitizer cleanup regression checks in `tests/test_leaks.sh`.
+Tests live in `tests/*.arc`. The shell checks next to them are run by `make test`. Run `make test-clib` to test the native JSON and web server code (needs `libcurl` and `yyjson`), and `make test-leaks` to build the ASan debug binary and execute the LeakSanitizer cleanup regression checks in `tests/test_leaks.sh`.
 
 ## License
 

@@ -19,5 +19,5 @@
 - `sin(x)`: Sine.
 - `cos(x)`: Cosine.
 - `tan(x)`: Tangent.
-- `max(list)`: Returns the maximum value in a list.
-- `min(list)`: Returns the minimum value in a list.
+- `max(list)`: Returns the maximum value in a list. Raises an error if it is empty.
+- `min(list)`: Returns the minimum value in a list. Raises an error if it is empty.

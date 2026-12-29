@@ -68,11 +68,11 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 
 **`OP_EQ, OP_NE, OP_LT, OP_GT, OP_LTE, OP_GTE`**
 * Stack: `..., a, b -> ..., 0 or 1`
-* Does: numeric compare, null compare (a null `Pointer` equals `null`), pointer address equality for `EQ`/`NE`, or string compare with `len` check then `memcmp`. Pointer ordering (`<`, `>`, `<=`, `>=`) raises `TypeError`. `EQ`/`NE` on otherwise non-string, non-number, non-pointer values returns `false`/`true` without error.
+* Does: numeric compare, null compare (a null `Pointer` equals `null`), pointer address equality for `EQ`/`NE`, or string compare with `len` check then `memcmp`. Pointer ordering (`<`, `>`, `<=`, `>=`) raises `TypeError`. `EQ`/`NE` on lists, instances and other objects compares identity: a value equals itself and nothing else. Ordering strings raises `TypeError`.
 
 **`OP_AND, OP_OR`**
 * Stack: `..., a, b -> ..., 0 or 1`
-* Does: `int(a) && int(b)` etc. Pointer operands raise `TypeError` rather than being coerced to integers.
+* Does: `a != 0 && b != 0` etc. The compiler no longer emits these; see `OP_LOGIC_JUMP_IF_FALSE`.
 
 **`OP_NEG`**
 * Stack: `..., a -> ..., -a`
@@ -92,6 +92,10 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 * Stack: `..., cond -> ...` (pops)
 * Operands: 16b signed offset (little-endian)
 * Does: `if (!isTruthy(POP())) ip += offset; freeValue(cond)`.
+
+**`OP_LOGIC_JUMP_IF_FALSE`**
+* Stack and operands: like `OP_JUMP_IF_FALSE`
+* Does: the same for an operand of `AND` or `OR`, except that a pointer raises `TypeError`.
 
 **`OP_JUMP_IF_LOCAL_LT_CONST, _GT_, _LTE_, _GTE_, _EQ_, _NE_`**
 * Stack: no stack change
