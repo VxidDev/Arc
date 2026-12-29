@@ -102,7 +102,7 @@ static inline bool isTruthy(Value v) {
 
 #define VM_ERR(initFn, msg) do { \
   if (!*vm->err) { \
-    frame->currentInstr = (uint32_t)(ip - frame->chunk->code); \
+    frame->currentInstr = (uint32_t)(ip - 1 - frame->chunk->code); \
     Position _ps, _pe; \
     vmGetPos(frame, &_ps, &_pe); \
     *vm->err = initFn(_ps, _pe, frame->chunk->filename, msg, frame->chunk->sourcetext); \
@@ -111,7 +111,7 @@ static inline bool isTruthy(Value v) {
 
 #define VM_ERR_FRAME(vm, frame, initFn, msg) do { \
   if (!*(vm)->err) { \
-    frame->currentInstr = (uint32_t)(ip - frame->chunk->code); \
+    frame->currentInstr = (uint32_t)(ip - 1 - frame->chunk->code); \
     Position _ps, _pe; \
     vmGetPos(frame, &_ps, &_pe); \
     *(vm)->err = initFn(_ps, _pe, (frame)->chunk->filename, msg, (frame)->chunk->sourcetext); \
@@ -284,8 +284,8 @@ static Value doArith(VM *vm, CallFrame* frame, OpCode op, Value a, Value b, uint
       case OP_GT: return VAL_INT(na > nb); 
       case OP_LTE: return VAL_INT(na <= nb); 
       case OP_GTE: return VAL_INT(na >= nb); 
-      case OP_AND: return VAL_INT((int)(na) && (int)(nb)); 
-      case OP_OR: return VAL_INT((int)(na) || (int)(nb)); 
+      case OP_AND: return VAL_INT(na != 0.0 && nb != 0.0); 
+      case OP_OR: return VAL_INT(na != 0.0 || nb != 0.0); 
       default: break;
     }
   }
@@ -374,10 +374,20 @@ static Value doArith(VM *vm, CallFrame* frame, OpCode op, Value a, Value b, uint
       returnedDest = (r == (String *)aObj);
       res = VAL_OBJ((Object *)r);
     }
-    else if (op == OP_EQ) 
-      res = VAL_INT(aStr && bStr && strcmp(((String *)aObj)->value, ((String *)bObj)->value) == 0);
-    else if (op == OP_NE)
-      res = VAL_INT(!(aStr && bStr && strcmp(((String *)aObj)->value, ((String *)bObj)->value) == 0));
+    else if (op == OP_EQ) {
+      bool eq = aStr && bStr &&
+        ((String *)aObj)->len == ((String *)bObj)->len &&
+        memcmp(((String *)aObj)->value, ((String *)bObj)->value, ((String *)aObj)->len) == 0;
+      res = VAL_INT(eq);
+    }
+    else if (op == OP_NE) {
+      bool eq = aStr && bStr &&
+        ((String *)aObj)->len == ((String *)bObj)->len &&
+        memcmp(((String *)aObj)->value, ((String *)bObj)->value, ((String *)aObj)->len) == 0;
+      res = VAL_INT(!eq);
+    }
+    else
+      VM_ERR_FRAME(vm, frame, initTypeError, "Incompatible types for operation.");
     
     if (!returnedDest) freeValue(a);
     freeValue(b);
@@ -385,7 +395,7 @@ static Value doArith(VM *vm, CallFrame* frame, OpCode op, Value a, Value b, uint
   }
 
   if (op == OP_EQ || op == OP_NE) {
-    bool eq = false; 
+    bool eq = aObj != NULL && bObj != NULL && aObj == bObj;
     freeValue(a);
     freeValue(b);
     return VAL_INT(op == OP_EQ ? eq : !eq);
@@ -492,6 +502,7 @@ Object *vmRun(VM *vm) {
 
     [OP_JUMP] = &&OP_JUMP,
     [OP_JUMP_IF_FALSE] = &&OP_JUMP_IF_FALSE,
+    [OP_LOGIC_JUMP_IF_FALSE] = &&OP_LOGIC_JUMP_IF_FALSE,
     [OP_JUMP_IF_LOCAL_LT_CONST] = &&OP_JUMP_IF_LOCAL_LT_CONST,
     [OP_JUMP_IF_LOCAL_GT_CONST] = &&OP_JUMP_IF_LOCAL_GT_CONST,
     [OP_JUMP_IF_LOCAL_LTE_CONST] = &&OP_JUMP_IF_LOCAL_LTE_CONST,
@@ -663,8 +674,12 @@ Object *vmRun(VM *vm) {
  
       if (frame->flags & FRAME_OWNS_INSTANCE) {
         setTableLocal(frame->variables, name->value, val);
-      } else {
-        declareTable(frame->variables, name->value, val, isMutable, isReference);
+      } else if (UNLIKELY(!declareTable(frame->variables, name->value, val, isMutable, isReference,
+                                        frame->chunk->sourcetext, (uint32_t)(ip - frame->chunk->code)))) {
+        char buf[256];
+        snprintf(buf, sizeof(buf), "Cannot redeclare constant \"%s\".", name->value);
+        VM_ERR(initNameError, buf);
+        HANDLE_ERROR();
       }
 
       DISPATCH();
@@ -946,6 +961,23 @@ Object *vmRun(VM *vm) {
       DISPATCH();
     }
 
+    OP_LOGIC_JUMP_IF_FALSE: {
+      int16_t offset = READ_SHORT();
+      Value cond = POP();
+
+      if (UNLIKELY(IS_OBJ(cond) && AS_OBJ(cond) && AS_OBJ(cond)->type == OBJ_POINTER)) {
+        freeValue(cond);
+        VM_ERR(initTypeError, "Incompatible types for operation.");
+        HANDLE_ERROR();
+      }
+
+      if (!isTruthy(cond))
+        ip += offset;
+
+      freeValue(cond);
+      DISPATCH();
+    }
+
     #define JUMP_LOCAL_CONST_COMPARE(LABEL, OP_ENUM, INT_CMP, SLOT_INIT) \
       LABEL: { \
         uint8_t *instrIp = ip; \
@@ -1015,8 +1047,13 @@ Object *vmRun(VM *vm) {
 
       int64_t index = AS_INT(PEEK(0));
       int64_t length = AS_INT(PEEK(1));
+      Object *iterableCheck = AS_OBJ(PEEK(2));
+      int64_t liveLength = iterableCheck->type == OBJ_LIST
+        ? (int64_t)((List *)iterableCheck)->size
+        : (int64_t)((String *)iterableCheck)->len;
+      if (liveLength < length) length = liveLength;
       
-      if (LIKELY(index < length)) {
+      if (LIKELY(index >= 0 && index < length)) {
         Object *iterable = AS_OBJ(PEEK(2));
         Value item;
 
@@ -1436,7 +1473,16 @@ Object *vmRun(VM *vm) {
         if (objArgs != objArgsBuf) free(objArgs);
           
         if (UNLIKELY(res && res->type == OBJ_ERROR)) {
-          VM_ERR(initRuntimeError, ((ProgramError*)res)->details);
+          ProgramError *perr = (ProgramError*)res;
+          if (perr->isExit) {
+            vm->exitRequested = true;
+            vm->exitCode = perr->exitCode;
+            freeObject(res);
+            freeValue(calleeVal);
+            SAVE_STATE();
+            return NULL;
+          }
+          VM_ERR(initRuntimeError, perr->details);
           freeObject(res); 
           res = NULL;
         }
@@ -2123,6 +2169,8 @@ VM *initVM(Chunk *chunk, SymbolTable *variables, Error **err, char *filename, ch
   vm->err = err;
   vm->filename = filename;
   vm->sourcetext = sourcetext;
+  vm->exitRequested = false;
+  vm->exitCode = 0;
 
   vm->exitFrame = &vm->frames[1];
   vm->localsLimit = vm->locals + VM_LOCALS_MAX - 2;

@@ -76,11 +76,9 @@ Object* builtIn_to_int(Object** args, size_t argCount) {
   return (Object*)initInt(val);
 }
 
-Object* builtIn_to_string(Object** args, size_t argCount) {
-  (void)argCount;
+#define MAX_TO_STRING_DEPTH 64
 
-  Object* arg0 = args[0];
-
+static Object* to_stringDepth(Object* arg0, int depth) {
   switch (arg0->type) {
     case OBJ_STRING: return (Object*)copyString((String*)arg0);
 
@@ -126,6 +124,10 @@ Object* builtIn_to_string(Object** args, size_t argCount) {
     }
 
     case OBJ_LIST: {
+      if (depth >= MAX_TO_STRING_DEPTH) {
+        return (Object*)initString("[...]", 5);
+      }
+
       List* list = (List*)arg0;
 
       size_t cap = 16;
@@ -141,7 +143,7 @@ Object* builtIn_to_string(Object** args, size_t argCount) {
       for (uint64_t i = 0; i < list->size; i++) {
         Object* elem = list->objects[i];
 
-        Object* strObj = builtIn_to_string(&elem, 1);
+        Object* strObj = to_stringDepth(elem, depth + 1);
 
         if (!strObj || strObj->type == OBJ_ERROR) {
           free(buf);
@@ -205,4 +207,9 @@ Object* builtIn_to_string(Object** args, size_t argCount) {
   snprintf(buf, sizeof(buf), "Conversion from type '%s' to type 'string' is not yet available.", typeofobj(arg0));
 
   return (Object*)initProgramError(buf);
+}
+
+Object* builtIn_to_string(Object** args, size_t argCount) {
+  (void)argCount;
+  return to_stringDepth(args[0], 0);
 }

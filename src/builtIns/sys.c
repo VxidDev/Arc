@@ -18,11 +18,7 @@ Object* builtIn_exit(Object** args, size_t argCount) {
   Object* err = enforceType(args[0], OBJ_NUMBER_INT, 1);
   if (err) return err;
 
-  char buf[256];
-
-  snprintf(buf, sizeof(buf), "@%" PRId64 "\n", ((Number*)args[0])->as.i);
-
-  return (Object*)initProgramError(buf); // will exit cleanly
+  return (Object*)initExitError(((Number*)args[0])->as.i);
 }
 
 Object* builtIn_system(Object** args, size_t argCount) {

@@ -14,6 +14,7 @@ char *objTypeToStr(const ObjType type);
 bool getDirectory(const char *path, char *out, size_t outSize);
 
 char *resolveImportPath(const char *currentFile, const char *importPath);
+const char *getArcLibDir(void);
 
 Object* enforceType(Object* obj, ObjType expectedType, size_t argN);
 

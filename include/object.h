@@ -115,6 +115,8 @@ typedef struct ProgramError {
   Object base;
 
   char* details;
+  bool isExit;
+  int64_t exitCode;
 } ProgramError;
 
 typedef struct Return {
@@ -193,6 +195,7 @@ NativeFunction* initNativeFunction(char *name, NativeFunc func, size_t requiredA
 Function* copyFunction(Function* func);
 NativeFunction* copyNativeFunction(NativeFunction* func);
 ProgramError* initProgramError(char *details);
+ProgramError* initExitError(int64_t code);
 Return* initReturn(Object* value);
 
 Break* initBreak(void);

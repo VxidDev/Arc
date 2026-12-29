@@ -42,6 +42,7 @@ typedef enum TokType {
 
 #include "position.h"
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -49,6 +50,7 @@ typedef struct Token {
   TokType type;
 
   Position start, end;
+  size_t len;
 
   union {
     char* s;

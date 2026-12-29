@@ -32,6 +32,7 @@ typedef enum OpCode {
   OP_AND, OP_OR,
   OP_JUMP, // unconditional jump
   OP_JUMP_IF_FALSE, // for if/while conditions
+  OP_LOGIC_JUMP_IF_FALSE, // same, for AND/OR operands: rejects pointers
   OP_JUMP_IF_LOCAL_LT_CONST,
   OP_JUMP_IF_LOCAL_GT_CONST,
   OP_JUMP_IF_LOCAL_LTE_CONST,
@@ -120,6 +121,7 @@ typedef struct LoopInfo {
   JumpList *breaks;
   JumpList *continues;
   bool isFor;
+  int tryDepth;
   struct LoopInfo *next;
 } LoopInfo;
 
@@ -169,6 +171,7 @@ typedef struct Compiler {
   InternTable intern;
   NumConstTable numConsts;
 
+  int doScopeBase; // first local slot of the innermost DO block
   int maxLocalCount;  
 
   Position posStart;
@@ -183,6 +186,8 @@ typedef struct Compiler {
   size_t fastOpCount;
   size_t fastOpCap;
   bool hasTry;
+  int tryDepth;
+  int depth;
 } Compiler;
 
 Chunk* initChunk(void);

@@ -66,6 +66,7 @@ char *input(const char* prompt) {
   }
 
   size_t cursor = 0;
+  bool sawEof = false;
 
   enableRawMode();
 
@@ -73,6 +74,7 @@ char *input(const char* prompt) {
     int c = getchar();
 
     if (c == EOF) {
+      sawEof = true;
       break;
     }
 
@@ -150,5 +152,12 @@ char *input(const char* prompt) {
   }
   
   disableRawMode();
+
+  if (sawEof && len == 0) {
+    free(buffer);
+    return NULL;
+  }
+
+  buffer[len] = '\0';
   return buffer;
 }

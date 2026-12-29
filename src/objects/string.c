@@ -18,7 +18,12 @@
 #include <string.h>
 
 typedef struct {
-  char **entries;
+  char *str;
+  uint64_t len;
+} IdentifierEntry;
+
+typedef struct {
+  IdentifierEntry *entries;
   size_t count;
   size_t capacity;
 } IdentifierTable;
@@ -30,10 +35,10 @@ static char* identifierTableFind(IdentifierTable* table, const char* value, uint
 
   uint32_t index = hash & (table->capacity - 1);
   for (;;) {
-    char* entry = table->entries[index];
-    if (entry == NULL) return NULL;
-    if (strlen(entry) == len && memcmp(entry, value, len) == 0) {
-      return entry;
+    IdentifierEntry* entry = &table->entries[index];
+    if (entry->str == NULL) return NULL;
+    if (entry->len == len && memcmp(entry->str, value, len) == 0) {
+      return entry->str;
     }
 
     index = (index + 1) & (table->capacity - 1);
@@ -41,19 +46,22 @@ static char* identifierTableFind(IdentifierTable* table, const char* value, uint
 }
 
 static void identifierTableResize(IdentifierTable* table, size_t newCapacity) {
-  char** entries = arenaAlloc(objectArena, sizeof(char*) * newCapacity);
+  IdentifierEntry* entries = arenaAlloc(objectArena, sizeof(IdentifierEntry) * newCapacity);
+  if (!entries) return;
+
   for (size_t i = 0; i < newCapacity; i++) {
-    entries[i] = NULL;
+    entries[i].str = NULL;
+    entries[i].len = 0;
   }
 
   for (size_t i = 0; i < table->capacity; i++) {
-    char* entry = table->entries[i];
-    if (entry == NULL) continue;
+    IdentifierEntry entry = table->entries[i];
+    if (entry.str == NULL) continue;
 
-    uint32_t hash = hashStr(entry, strlen(entry));
+    uint32_t hash = hashStr(entry.str, entry.len);
     uint32_t index = hash & (newCapacity - 1);
     for (;;) {
-      if (entries[index] == NULL) {
+      if (entries[index].str == NULL) {
         entries[index] = entry;
         break;
       }
@@ -65,17 +73,19 @@ static void identifierTableResize(IdentifierTable* table, size_t newCapacity) {
   table->capacity = newCapacity;
 }
 
-static void identifierTableAdd(IdentifierTable* table, char* identifier, uint32_t hash) {
+static void identifierTableAdd(IdentifierTable* table, char* identifier, uint64_t len, uint32_t hash) {
   if (table->count + 1 > table->capacity * 0.75) {
     size_t newCapacity = table->capacity < 8 ? 8 : table->capacity * 2;
     identifierTableResize(table, newCapacity);
+    if (table->capacity == 0) return;
   }
 
   uint32_t index = hash & (table->capacity - 1);
   for (;;) {
-    char* entry = table->entries[index];
-    if (entry == NULL) {
-      table->entries[index] = identifier;
+    IdentifierEntry* entry = &table->entries[index];
+    if (entry->str == NULL) {
+      entry->str = identifier;
+      entry->len = len;
       table->count++;
       return;
     }
@@ -89,8 +99,13 @@ char* internIdentifier(const char* value, uint64_t len) {
   char* interned = identifierTableFind(&globalIdentifierTable, value, len, hash);
   if (interned) return interned;
 
-  char* identifier = stringDup(value);
-  identifierTableAdd(&globalIdentifierTable, identifier, hash);
+  if (len == UINT64_MAX) return NULL;
+  char* identifier = arenaAlloc(stringArena, (size_t)len + 1);
+  if (!identifier) return NULL;
+
+  if (len > 0 && value) memcpy(identifier, value, (size_t)len);
+  identifier[len] = '\0';
+  identifierTableAdd(&globalIdentifierTable, identifier, len, hash);
   return identifier;
 }
 

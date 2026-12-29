@@ -8,7 +8,14 @@
 #include <errno.h>
 #include <inttypes.h>
 
-static void printInternal(Object* obj) {
+#define MAX_PRINT_DEPTH 64
+
+static void printInternalDepth(Object* obj, int depth) {
+  if (!obj) {
+    printf("null");
+    return;
+  }
+
   switch (obj->type) {
     case OBJ_NUMBER_INT:
       printf("%" PRId64, ((Number*)obj)->as.i);
@@ -20,15 +27,20 @@ static void printInternal(Object* obj) {
 
     case OBJ_STRING: {
       String *s = (String*)obj;
-      if (s->value) printf("%s", s->value);
+      if (s->value && s->len > 0) fwrite(s->value, 1, (size_t)s->len, stdout);
       break;
     }
 
     case OBJ_LIST: {
+      if (depth >= MAX_PRINT_DEPTH) {
+        printf("[...]");
+        break;
+      }
+
       List* list = (List*)obj;
       printf("[");
       for (uint64_t i = 0; i < list->size; i++) {
-        printInternal(list->objects[i]);
+        printInternalDepth(list->objects[i], depth + 1);
         if (i + 1 < list->size) printf(", ");
       }
       printf("]");
@@ -49,6 +61,10 @@ static void printInternal(Object* obj) {
       printf("<object>");
       break;
   }
+}
+
+static void printInternal(Object* obj) {
+  printInternalDepth(obj, 0);
 }
 
 Object* builtIn_print(Object** args, size_t argCount) {
@@ -82,7 +98,9 @@ Object* builtIn_get_input(Object** args, size_t argCount) {
     return (Object*)initProgramError(buf);
   }
 
-  printf("%s", ((String*)arg)->value);
+  String* prompt = (String*)arg;
+  if (prompt->value && prompt->len > 0) fwrite(prompt->value, 1, (size_t)prompt->len, stdout);
+  fflush(stdout);
   
   size_t size = 0;
   size_t capacity = 256;

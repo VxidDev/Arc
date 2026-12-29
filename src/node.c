@@ -218,7 +218,7 @@ StringNode* initStringNode(Token token) {
   node->base.end = token.end;
   
   node->token = token;
-  node->len = strlen(token.val.s);
+  node->len = token.len;
 
   return node;
 }

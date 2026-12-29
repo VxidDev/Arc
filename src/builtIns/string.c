@@ -7,25 +7,16 @@
 #include <stdlib.h>
 #include <stdint.h>
 
-static int __countTokens_internal(const char *str, const char *delim) {
-  int count = 1;
-  const char *p = str;
-  size_t dlen = strlen(delim);
+static const char* findDelimiter(const char *haystack, size_t hlen, const char *needle, size_t nlen, size_t start) {
+  if (nlen == 0 || nlen > hlen || start > hlen - nlen) return NULL;
 
-  while ((p = strstr(p, delim)) != NULL) {
-    count++;
-    p += dlen;
+  for (size_t i = start; i + nlen <= hlen; i++) {
+    if (haystack[i] == needle[0] && memcmp(haystack + i, needle, nlen) == 0) {
+      return haystack + i;
+    }
   }
 
-  return count;
-}
-
-static void __freeSplit_internal(char **arr, int n) {
-  for (int i = 0; i < n; i++) {
-    free(arr[i]);
-  }
-
-  free(arr);
+  return NULL;
 }
 
 Object* builtIn_split_string(Object** args, size_t argCount) {
@@ -55,64 +46,59 @@ Object* builtIn_split_string(Object** args, size_t argCount) {
 
   String* delim = (String*)delimObj;
 
-  if (delim->value[0] == '\0') {
+  if (delim->len == 0) {
     return (Object*)initProgramError("Empty delimiter not allowed.");
   }
 
-  size_t dlen = strlen(delim->value);
-  int tokens = __countTokens_internal(string->value, delim->value);
+  size_t dlen = (size_t)delim->len;
+  size_t tokens = 1;
+  size_t scanStart = 0;
 
-  char **out = malloc(sizeof(char *) * (tokens + 1));
-  if (!out) return (Object*)initProgramError("Failed to split string. (Memory Error)");
+  while (scanStart <= (size_t)string->len) {
+    const char* found = findDelimiter(string->value, (size_t)string->len, delim->value, dlen, scanStart);
+    if (!found) break;
+    tokens++;
+    scanStart = (size_t)(found - string->value) + dlen;
+  }
 
-  int i = 0;
+  String** res = malloc(sizeof(String*) * tokens);
+  if (!res) return (Object*)initProgramError("Failed to split string. (Memory Error)");
 
-  const char *start = string->value;
-  const char *pos;
+  size_t count = 0;
+  size_t start = 0;
 
-  while ((pos = strstr(start, delim->value)) != NULL) {
-    size_t len = pos - start;
+  while (start <= (size_t)string->len) {
+    const char* found = findDelimiter(string->value, (size_t)string->len, delim->value, dlen, start);
+    if (!found) break;
 
-    out[i] = malloc(len + 1);
-
-    if (!out[i]) {
-      __freeSplit_internal(out, i);
+    size_t pos = (size_t)(found - string->value);
+    res[count] = initString(string->value + start, pos - start);
+    if (!res[count]) {
+      for (size_t j = 0; j < count; j++) freeObject((Object*)res[j]);
+      free(res);
       return (Object*)initProgramError("Failed to split string. (Memory Error)");
-    } 
+    }
 
-    memcpy(out[i], start, len);
-    out[i][len] = '\0';
-
-    i++;
+    count++;
     start = pos + dlen;
   }
 
-  out[i] = strdup(start);
-
-  if (!out[i]) {
-    __freeSplit_internal(out, i);
+  res[count] = initString(string->value + start, (size_t)string->len - start);
+  if (!res[count]) {
+    for (size_t j = 0; j < count; j++) freeObject((Object*)res[j]);
+    free(res);
     return (Object*)initProgramError("Failed to split string. (Memory Error)");
   }
-  
-  i++;
-  out[i] = NULL;
+  count++;
 
-  String** res = malloc(sizeof(String*) * (tokens + 1));
-
-  if (!res) {
-    __freeSplit_internal(out, i);
+  Object* list = (Object*)initList((Object**)res, count, count);
+  if (!list) {
+    for (size_t j = 0; j < count; j++) freeObject((Object*)res[j]);
+    free(res);
     return (Object*)initProgramError("Failed to split string. (Memory Error)");
   }
 
-  for (int j = 0; j < i; j++) {
-    res[j] = initString(out[j], strlen(out[j]));
-  }
-
-  __freeSplit_internal(out, i);
-
-  Object* list = (Object*)initList((Object**)res, i, i); 
   free(res);
-
   return list;
 }
 
@@ -261,7 +247,7 @@ Object* builtIn_char_at(Object** args, size_t argCount) {
     return (Object*)initProgramError("Index out of bounds.");
   }
 
-  return (Object*)initInt(str->value[idx]);
+  return (Object*)initInt((unsigned char)str->value[idx]);
 }
 
 Object* builtIn_char_to_string(Object** args, size_t argCount) {

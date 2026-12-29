@@ -4,7 +4,9 @@
 #include <stdlib.h>
 
 File* copyFile(File* f) {
-  return initFile(f->file, f->fname, f->fmod);
+  if (!f) return NULL;
+  f->base.refCount++;
+  return f;
 }
 
 File* initFile(FILE* file, char* fname, char *fmod) {
@@ -16,6 +18,7 @@ File* initFile(FILE* file, char* fname, char *fmod) {
   
   fileObj->base.type = OBJ_FILE;
   fileObj->base.isStatic = false;
+  fileObj->base.refCount = 1;
 
   fileObj->file = file;
   fileObj->fname = stringDup(fname);

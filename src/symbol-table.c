@@ -63,6 +63,10 @@ void setTableLocal(SymbolTable *table, char *name, Value value) {
   if (!newSym) return;
   newSym->name = name;
   newSym->value = IS_OBJ(value) ? copyValue(value) : value;
+  newSym->isMutable = true;
+  newSym->isReference = false;
+  newSym->declSource = NULL;
+  newSym->declOffset = 0;
   newSym->next = table->buckets[index];
   table->buckets[index] = newSym;
   table->count++;
@@ -103,13 +107,22 @@ bool setTable(SymbolTable *table, char *name, Value value) {
   newSym->value = IS_OBJ(value) ? copyValue(value) : value;
   newSym->isMutable = true;
   newSym->isReference = false;
+  newSym->declSource = NULL;
+  newSym->declOffset = 0;
   newSym->next = table->buckets[index];
   table->buckets[index] = newSym;
   table->count++;
   return true;
 }
 
-void declareTable(SymbolTable *table, char *name, Value value, bool isMutable, bool isReference) {
+// A constant may only be declared once, but the same declaration can run many
+// times: inside a loop, or in a module that is imported more than once.
+static bool isSameDeclaration(const Symbol *sym, const char *declSource, uint32_t declOffset) {
+  if (!sym->declSource || !declSource || sym->declOffset != declOffset) return false;
+  return sym->declSource == declSource || strcmp(sym->declSource, declSource) == 0;
+}
+
+bool declareTable(SymbolTable *table, char *name, Value value, bool isMutable, bool isReference, const char *declSource, uint32_t declOffset) {
   size_t hash = hashPointer(name);
 
   for (SymbolTable *currTable = table; currTable; currTable = currTable->parent) {
@@ -117,26 +130,32 @@ void declareTable(SymbolTable *table, char *name, Value value, bool isMutable, b
     size_t index = hash & (currTable->capacity - 1);
     for (Symbol *sym = currTable->buckets[index]; sym; sym = sym->next) {
       if (sym->name == name) {
+        if (!sym->isMutable && !isSameDeclaration(sym, declSource, declOffset)) return false;
         freeValue(sym->value);
         sym->value = IS_OBJ(value) ? copyValue(value) : value;
         sym->isMutable = isMutable;
         sym->isReference = isReference;
-        return;
+        sym->declSource = declSource;
+        sym->declOffset = declOffset;
+        return true;
       }
     }
   }
 
   size_t index = hash & (table->capacity - 1);
   Symbol *newSym = poolAlloc(symbolPool);
-  if (!newSym) return;
+  if (!newSym) return false;
 
   newSym->name = name;
   newSym->value = IS_OBJ(value) ? copyValue(value) : value;
   newSym->isMutable = isMutable;
   newSym->isReference = isReference;
+  newSym->declSource = declSource;
+  newSym->declOffset = declOffset;
   newSym->next = table->buckets[index];
   table->buckets[index] = newSym;
   table->count++;
+  return true;
 }
 
 Value getTable(SymbolTable *table, const char *name) {

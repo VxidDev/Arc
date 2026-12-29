@@ -1,4 +1,5 @@
 #include "../../include/builtIns/libtools.h"
+#include "../../include/utils.h"
 
 #include <string.h>
 
@@ -6,5 +7,6 @@ Object* builtIn_stdlib_path(Object** args, size_t argCount) {
   (void)argCount;
   (void)args;
 
-  return (Object*)initString(ARC_LIB_DIR, strlen(ARC_LIB_DIR)); 
+  const char *dir = getArcLibDir();
+  return (Object*)initString((char*)dir, strlen(dir));
 }

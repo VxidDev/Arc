@@ -14,6 +14,7 @@
 
 #include "../../include/ansi-colors.h"
 #include "../../include/repl/repl.h"
+#include "../../include/memarena.h"
 #include "../../include/repl/printast.h"
 #include "../../include/repl/help.h"
 #include "../../include/repl/readfile.h"
@@ -40,6 +41,7 @@ VM* vm = NULL;
 int exitcode = 0;
 bool _CLEANUP = false;
 bool _ARGS_ONLY = false;
+static bool exitRequested = false;
 
 String** argVect;
 uint64_t argVectSize = 1;
@@ -89,7 +91,14 @@ static inline void appendArgv(String* s) {
   argVect[argVectSize++] = s;
 }
 
-static void printObjInternal(Object* obj) {
+#define MAX_REPL_PRINT_DEPTH 64
+
+static void printObjInternalDepth(Object* obj, int depth) {
+  if (!obj) {
+    printf("NULL");
+    return;
+  }
+
   if (obj->type == OBJ_NUMBER_INT) {
     printf("%s%s%" PRId64 "%s",
       COLOR(ANSI_BRIGHT_CYAN_FG),
@@ -106,19 +115,25 @@ static void printObjInternal(Object* obj) {
       COLOR(ANSI_RESET));
 
   } else if (obj->type == OBJ_STRING) {
-    printf("%s%s%s%s",
+    String* str = (String*)obj;
+    printf("%s%s",
       COLOR(ANSI_BRIGHT_GREEN_FG),
-      COLOR(ANSI_BOLD),
-      ((String*)obj)->value,
-      COLOR(ANSI_RESET));
+      COLOR(ANSI_BOLD));
+    if (str->value && str->len > 0) fwrite(str->value, 1, (size_t)str->len, stdout);
+    printf("%s", COLOR(ANSI_RESET));
 
   } else if (obj->type == OBJ_LIST) {
+    if (depth >= MAX_REPL_PRINT_DEPTH) {
+      printf("[...]");
+      return;
+    }
+
     List* list = (List*)obj;
 
     putchar('[');
 
     for (uint64_t i = 0; i < list->size; i++) {
-      printObjInternal(list->objects[i]);
+      printObjInternalDepth(list->objects[i], depth + 1);
 
       if (i + 1 < list->size)
         printf(", ");
@@ -128,7 +143,7 @@ static void printObjInternal(Object* obj) {
   } else if (obj->type == OBJ_RETURN) {
     Return* ret = (Return*)obj;
 
-    printObjInternal(ret->value);
+    printObjInternalDepth(ret->value, depth + 1);
   } else if (obj->type == OBJ_FILE) {
     File* file = (File*)obj;
     printf("FILE:%s|%s", file->fname, file->fmod);
@@ -138,7 +153,7 @@ static void printObjInternal(Object* obj) {
   } else if (obj->type == OBJ_INSTANCE) {
     Instance* instance = (Instance*)obj;
     printf("INSTANCE::");
-    printObjInternal((Object*)instance->klass);
+    printObjInternalDepth((Object*)instance->klass, depth + 1);
   } else if (obj->type == OBJ_POINTER) {
     printf("<pointer 0x%" PRIxPTR ">", (uintptr_t)((Pointer*)obj)->ptr);
   } else if (obj->type == OBJ_NULL) {
@@ -147,7 +162,7 @@ static void printObjInternal(Object* obj) {
 }
 
 void printObj(Object* obj) {
-  printObjInternal(obj);
+  printObjInternalDepth(obj, 0);
   putchar('\n');
 }
 
@@ -192,6 +207,7 @@ static inline void run(char *text, Error **error, SymbolTable* variables, char *
   }
 
   if (!ast) {
+    exitcode = 1;
     if (_DEBUG) printf("%sArc: %sFailed to construct AST.%s\n", COLOR(ANSI_CYAN_FG), COLOR(ANSI_BRIGHT_RED_FG), COLOR(ANSI_RESET));
 
     if (*error) { 
@@ -209,6 +225,7 @@ static inline void run(char *text, Error **error, SymbolTable* variables, char *
   Chunk* chunk = compileAST(ast, error, filename, text);
 
   if (!chunk) {
+    exitcode = 1;
     if (*error) { 
       char *errStr = errorAsString(*error);
       printf("%s%s%s\n", COLOR(ANSI_BRIGHT_RED_FG), errStr, COLOR(ANSI_RESET));
@@ -232,32 +249,30 @@ static inline void run(char *text, Error **error, SymbolTable* variables, char *
     Object* result = vmRun(vm);
     if (_DEBUG) printf("[vm] vmRun returned. Result: %p, Error: %p\n", (void*)result, (void*)*error);
 
+    bool vmExited = vm->exitRequested;
+    int64_t vmExitCode = vm->exitCode;
     deinitVM(vm);
 
     if (!result) {
       freeChunk(chunk);
 
-      if (*error && (*error)->details[0] != '@') { 
+      if (vmExited) {
+        exitcode = (int)vmExitCode;
+        exitRequested = true;
+        return;
+      }
+
+      exitcode = 1;
+
+      if (*error) { 
         char *errStr = errorAsString(*error);
         printf("%s%s%s\n", COLOR(ANSI_BRIGHT_RED_FG), errStr, COLOR(ANSI_RESET));
         free(errStr);
 
         freeError(*error);
         *error = NULL;
-      } else if (*error && (*error)->details[0] == '@') {
-        char *exitCodeStr = (*error)->details + 1;
-        
-        int exitcodeInt;
-
-        if (!parseInt(exitCodeStr, &exitcodeInt)) {
-          printf("%sArc: %sExit code is expected to be a valid integer, defaulting to 1.%s\n", COLOR(ANSI_CYAN_FG), COLOR(ANSI_BRIGHT_RED_FG), COLOR(ANSI_RESET));
-          exitcodeInt = 1;
-        }
-
-        exitcode = exitcodeInt; 
       } else {
         printf("%sArc: %sFailed to execute bytecode.%s\n", COLOR(ANSI_CYAN_FG), COLOR(ANSI_BRIGHT_RED_FG), COLOR(ANSI_RESET));
-        return;
       }
 
       return;
@@ -488,13 +503,10 @@ int main(int argc, char **argv) {
     userInput = input(prompt);
 
     if (!userInput) {
-      printf("%sArc: %sFailed to get user input.%s\n", COLOR(ANSI_CYAN_FG), COLOR(ANSI_BRIGHT_RED_FG), COLOR(ANSI_RESET));
-
       if (_CLEANUP) {
         freeTable(variables);
         freeArenas();
         freeMemPools();
-        free(userInput);
       }
 
       break;
@@ -519,31 +531,36 @@ int main(int argc, char **argv) {
       continue;
     }
 
+    char *source = arenaAlloc(stringArena, strlen(userInput) + 1);
+    if (source) {
+      memcpy(source, userInput, strlen(userInput) + 1);
+    } else {
+      source = userInput;
+    }
+
     Error *error = NULL;
 
-    run(userInput, &error, variables, "<stdin>");
+    run(source, &error, variables, "<stdin>");
 
-    if (error && error->details[0] != '@') {
-      char *errStr = errorAsString(error);
-      printf("%s%s%s\n", COLOR(ANSI_BRIGHT_RED_FG), errStr, COLOR(ANSI_RESET));
-      free(errStr);
-      freeError(error);
+    if (source != userInput) free(userInput);
 
-      error = NULL;
-    } else if (error && error->details[0] == '@') {
+    if (exitRequested) {
       if (_CLEANUP) {
         freeTable(variables);
         freeMemPools();
         freeArenas();
-        free(userInput);
-        freeError(error);
       }
 
       return exitcode;
     }
 
-    free(userInput);
+    if (error) {
+      char *errStr = errorAsString(error);
+      printf("%s%s%s\n", COLOR(ANSI_BRIGHT_RED_FG), errStr, COLOR(ANSI_RESET));
+      free(errStr);
+      freeError(error);
+    }
   }
 
-  return 0;
+  return exitcode;
 }

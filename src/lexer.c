@@ -134,6 +134,7 @@ static Token makeNumberTokenLexer(Lexer* lexer, Error** error) {
   const char *startPtr = &lexer->text[lexer->pos.index];
   size_t len = 0;
   size_t dotCount = 0;
+  bool hasExponent = false;
   
   while (lexer->currChar != '\0' && (_is_digit(lexer->currChar) || lexer->currChar == '.')) {
     if (lexer->currChar == '.') {
@@ -143,6 +144,28 @@ static Token makeNumberTokenLexer(Lexer* lexer, Error** error) {
 
     len++;
     advanceLexer(lexer);
+  }
+
+  if (lexer->currChar == 'e' || lexer->currChar == 'E') {
+    hasExponent = true;
+    len++;
+    advanceLexer(lexer);
+
+    if (lexer->currChar == '+' || lexer->currChar == '-') {
+      len++;
+      advanceLexer(lexer);
+    }
+
+    if (!_is_digit(lexer->currChar)) {
+      if (*error == NULL)
+        *error = initLexerError(start, lexer->pos, lexer->filename, "Invalid exponent in numeric literal", lexer->text);
+      return (Token){ .type = TOK_INVALID };
+    }
+
+    while (_is_digit(lexer->currChar)) {
+      len++;
+      advanceLexer(lexer);
+    }
   }
 
   char stackBuf[128];
@@ -159,7 +182,7 @@ static Token makeNumberTokenLexer(Lexer* lexer, Error** error) {
   char *end;
   errno = 0;
   
-  if (dotCount == 0) {
+  if (dotCount == 0 && !hasExponent) {
     int64_t value = (int64_t)strtoll(numStr, &end, 10);
 
     // No digits found
@@ -303,7 +326,9 @@ Token makeStringLexer(Lexer* lexer, Error** error) {
     finalStr = arenaRealloc(stringArena, buffer, capacity, len + 1);
   }
 
-  return initToken(TOK_STRING, finalStr, start, lexer->pos);
+  Token token = initToken(TOK_STRING, finalStr, start, lexer->pos);
+  token.len = len;
+  return token;
 }
 
 static Token makeCharLexer(Lexer *lexer, Error** error) {

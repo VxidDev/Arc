@@ -36,7 +36,7 @@ Error* initError(Position start, Position end, char *name, char *filename, char 
   error->filename = stringDup(filename);
   error->start = start;
   error->end = end;
-  error->filetext = stringDup(filetext);
+  error->filetext = filetext;
   return error;
 }
 

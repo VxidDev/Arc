@@ -9,6 +9,8 @@ typedef struct Symbol {
   Value value;
   bool isMutable;
   bool isReference;
+  const char *declSource;  // source text and offset of the declaration,
+  uint32_t declOffset;     // used to recognise the same constant running again
   struct Symbol *next;
 } Symbol;
 
@@ -21,7 +23,7 @@ typedef struct SymbolTable {
 
 SymbolTable *createTable(size_t capacity, SymbolTable *parent);
 bool setTable(SymbolTable *table, char *name, Value value);
-void declareTable(SymbolTable *table, char *name, Value value, bool isMutable, bool isReference);
+bool declareTable(SymbolTable *table, char *name, Value value, bool isMutable, bool isReference, const char *declSource, uint32_t declOffset);
 Value getTable(SymbolTable *table, const char *name);
 void removeSymbol(SymbolTable *table, const char *name);
 void freeTable(SymbolTable *table);

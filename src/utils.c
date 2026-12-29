@@ -189,6 +189,13 @@ static int hasExtension(const char* path) {
   return dot && (!slash || dot > slash);
 }
 
+// Where the standard library lives. The ARC_LIB_DIR environment variable
+// overrides the directory chosen at build time.
+const char *getArcLibDir(void) {
+  const char *dir = getenv("ARC_LIB_DIR");
+  return dir && dir[0] ? dir : ARC_LIB_DIR;
+}
+
 char* resolveImportPath(const char* currentFile, const char* importPath) {
   if (importPath[0] == '@') {
     const char *path = importPath + 1;
@@ -196,9 +203,9 @@ char* resolveImportPath(const char* currentFile, const char* importPath) {
     int written;
 
     if (hasExtension(path)) {
-      written = snprintf(buffer, sizeof(buffer), "%s/%s", ARC_LIB_DIR, path);
+      written = snprintf(buffer, sizeof(buffer), "%s/%s", getArcLibDir(), path);
     } else {
-      written = snprintf(buffer, sizeof(buffer), "%s/%s.arc", ARC_LIB_DIR, path);
+      written = snprintf(buffer, sizeof(buffer), "%s/%s.arc", getArcLibDir(), path);
     }
 
     if (written < 0 || (size_t)written >= sizeof(buffer)) {

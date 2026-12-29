@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_DEPTH 8192
+#define MAX_DEPTH 2048
 
 static int sDepth = 0;
 
@@ -45,16 +45,18 @@ Token advanceParser(Parser* parser) {
 
 static bool getBinOpInfo(TokType t, int* prec, bool* rightAssoc) {
   switch (t) {
-    case TOK_OR: case TOK_AND:
+    case TOK_OR:
       *prec = 1; *rightAssoc = false; return true;
-    case TOK_EE: case TOK_NE: case TOK_LT: case TOK_GT: case TOK_LTE: case TOK_GTE:
+    case TOK_AND:
       *prec = 2; *rightAssoc = false; return true;
-    case TOK_PLUS: case TOK_MINUS:
+    case TOK_EE: case TOK_NE: case TOK_LT: case TOK_GT: case TOK_LTE: case TOK_GTE:
       *prec = 3; *rightAssoc = false; return true;
-    case TOK_MUL: case TOK_DIV:
+    case TOK_PLUS: case TOK_MINUS:
       *prec = 4; *rightAssoc = false; return true;
+    case TOK_MUL: case TOK_DIV:
+      *prec = 5; *rightAssoc = false; return true;
     case TOK_POW:
-      *prec = 5; *rightAssoc = true; return true;
+      *prec = 6; *rightAssoc = true; return true;
     default:
       return false;
   }
@@ -190,21 +192,30 @@ ASTNode* parseExpr(Parser* parser, int minPrec) {
 }
 
 static ASTNode* parseUnary(Parser* parser) {
+  if (++sDepth > MAX_DEPTH) {
+    --sDepth;
+    setError(parser, parser->currentToken.start, parser->currentToken.end, "Expression too deeply nested");
+    return NULL;
+  }
+
   Token token = parser->currentToken;
+  ASTNode* result = NULL;
 
   if (token.type == TOK_PLUS || token.type == TOK_MINUS || token.type == TOK_NOT) {
     advanceParser(parser);
     ASTNode* operand = parseUnary(parser);
-    
+
     if (!operand) {
       setError(parser, token.start, token.end, "Expression expected");
-      return NULL;
+    } else {
+      result = (ASTNode*)initUnaryOpNode(token, operand);
     }
-    
-    return (ASTNode*)initUnaryOpNode(token, operand);
+  } else {
+    result = postfixParser(parser);
   }
 
-  return postfixParser(parser);
+  --sDepth;
+  return result;
 }
 
 
@@ -288,7 +299,7 @@ ASTNode* atomParser(Parser* parser) {
         return NULL;
       }
 
-      if (size >= capacity) {
+      if (size + 1 >= capacity) {
         size_t oldcap = capacity;
         capacity *= 2;
 
@@ -374,7 +385,7 @@ ASTNode* __blockParser(Parser* parser) {
       return NULL;
     }
 
-    if (size >= capacity) {
+    if (size + 1 >= capacity) {
       size_t oldcap = capacity;
       capacity *= 2;
 
@@ -426,7 +437,7 @@ ASTNode* postfixParser(Parser* parser) {
 
         if (!arg) return NULL;
 
-        if (size >= capacity) {
+        if (size + 1 >= capacity) {
           size_t oldcap = capacity;
           capacity *= 2;
           args = arenaRealloc(parseArena, args, oldcap * sizeof(ASTNode*), sizeof(ASTNode*) * capacity);
@@ -438,6 +449,16 @@ ASTNode* postfixParser(Parser* parser) {
         if (parser->currentToken.type == TOK_COMMA) {
           end = parser->currentToken.end;
           advanceParser(parser);
+          if (parser->currentToken.type == TOK_RPAREN) {
+            setError(parser, parser->currentToken.start, parser->currentToken.end, "Expression expected after ','");
+            return NULL;
+          }
+          continue;
+        }
+
+        if (parser->currentToken.type != TOK_RPAREN) {
+          setError(parser, parser->currentToken.start, parser->currentToken.end, "Expected ',' or ')'.");
+          return NULL;
         }
       }
 
@@ -910,7 +931,7 @@ static ASTNode* parseIf(Parser* parser) {
       return NULL;
     }
 
-    if (size >= capacity) {
+    if (size + 1 >= capacity) {
       size_t oldcap = capacity;
       capacity *= 2;
       void* tmp1 = arenaRealloc(parseArena, elifConds, oldcap * sizeof(ASTNode*), sizeof(ASTNode*) * capacity);
@@ -1100,7 +1121,7 @@ ASTNode* parseProgram(Parser* parser) {
       return NULL;
     } 
 
-    if (size >= capacity) {
+    if (size + 1 >= capacity) {
       size_t oldcap = capacity;
       capacity *= 2;
 

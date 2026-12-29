@@ -338,7 +338,26 @@ static int addLocal(Compiler *c, const char *name, bool isMutable, bool isRefere
   return l->slot;
 }
 
+/* Long chains such as a + b + c + ... nest one level per operator. */
+#define MAX_COMPILE_DEPTH 4096
+
+/* Locals first declared inside a block disappear when the block ends. */
+static int beginScope(Compiler *c) {
+  return c->localCount;
+}
+
+static void endScope(Compiler *c, int savedLocalCount) {
+  c->localCount = savedLocalCount;
+}
+
 static void compileNode(ASTNode *node, Compiler *c);
+
+static void compileBlock(ASTNode *node, Compiler *c) {
+  int scope = beginScope(c);
+  compileNode(node, c);
+  endScope(c, scope);
+}
+
 static void compileProgram(ASTNode *node, Compiler *c); 
 
 static inline void emitByte(Compiler *c, uint8_t byte) {
@@ -689,7 +708,8 @@ static void computeChunkMaxStack(Chunk *chunk) {
         break;
       }
 
-      case OP_JUMP_IF_FALSE: {
+      case OP_JUMP_IF_FALSE:
+      case OP_LOGIC_JUMP_IF_FALSE: {
         if (operand + 2 > n) { valid = false; break; }
         next += 2;
         int64_t tgt = (int64_t)next + readChunkShort(chunk->code, operand);
@@ -1016,6 +1036,25 @@ static void compileVarAssign(ASTNode *node, Compiler *c) {
 
   if (c->isFunction) {
     if (va->isDeclaration) {
+      int existingSlot = resolveLocal(c, va->identifier);
+      bool isVisible = existingSlot >= c->doScopeBase;
+
+      if (isVisible && !c->locals[existingSlot].isMutable) {
+        if (c->err && !*c->err) {
+          char buf[256];
+          snprintf(buf, sizeof(buf), "Cannot redeclare constant \"%s\".", va->identifier);
+          *c->err = initRuntimeError(getNodeStart(node), getNodeEnd(node), c->filename, buf, c->sourcetext);
+        }
+        return;
+      }
+
+      /* VAR on a name this function already has reuses it, as it does at the top
+         level. A branch that never runs then leaves the variable alone. */
+      if (isVisible && va->isMutable) {
+        emitBytes(c, OP_STORE_LOCAL, (uint8_t)existingSlot);
+        return;
+      }
+
       int slot = addLocal(c, va->identifier, va->isMutable, va->isReference);
       if (slot >= 0) {
         emitBytes(c, OP_STORE_LOCAL, (uint8_t)slot);
@@ -1087,7 +1126,7 @@ static bool matchLocalIntConst(Compiler *c, ASTNode *node, int *slotOut, int8_t 
   return true;
 }
 
-static int emitJumpIfFalse(Compiler *c, ASTNode *condition) {
+static int emitSimpleJumpIfFalse(Compiler *c, ASTNode *condition, OpCode jumpOp) {
   int slot;
   int8_t imm;
 
@@ -1118,13 +1157,80 @@ static int emitJumpIfFalse(Compiler *c, ASTNode *condition) {
   }
 
   compileNode(condition, c);
-  return emitJump(c, OP_JUMP_IF_FALSE);
+  setPosFromNode(c, condition);
+  return emitJump(c, jumpOp);
+}
+
+static void patchJumps(Compiler *c, JumpList *jumps) {
+  for (; jumps; jumps = jumps->next) patchJump(c, jumps->offset);
+}
+
+/*
+ * Emits code that continues when the condition holds and jumps when it does
+ * not. The caller patches the returned jumps. AND and OR short-circuit by
+ * jumping directly instead of producing a 0/1 value first.
+ */
+static JumpList *emitConditionJumps(Compiler *c, ASTNode *condition, OpCode jumpOp) {
+  BinOpNode *bin = condition && condition->type == NODE_BINOP ? (BinOpNode *)condition : NULL;
+  bool isAnd = bin && bin->operTok.type == TOK_AND;
+  bool isOr = bin && bin->operTok.type == TOK_OR;
+
+  if (!isAnd && !isOr) {
+    JumpList *jump = arenaAlloc(objectArena, sizeof(JumpList));
+    jump->offset = emitSimpleJumpIfFalse(c, condition, jumpOp);
+    jump->next = NULL;
+    return jump;
+  }
+
+  if (*c->err) return NULL;
+
+  if (++c->depth > MAX_COMPILE_DEPTH) {
+    --c->depth;
+    compileError(c, condition, "Expression too deeply nested.");
+    return NULL;
+  }
+
+  JumpList *leftFalse = emitConditionJumps(c, bin->leftNode, OP_LOGIC_JUMP_IF_FALSE);
+  int leftTrue = -1;
+
+  if (isOr) {
+    leftTrue = emitJump(c, OP_JUMP);
+    patchJumps(c, leftFalse);
+    leftFalse = NULL;
+  }
+
+  JumpList *result = emitConditionJumps(c, bin->rightNode, OP_LOGIC_JUMP_IF_FALSE);
+  if (isOr) patchJump(c, leftTrue);
+
+  if (leftFalse) {
+    JumpList *last = leftFalse;
+    while (last->next) last = last->next;
+    last->next = result;
+    result = leftFalse;
+  }
+
+  --c->depth;
+  return result;
+}
+
+static JumpList *emitJumpIfFalse(Compiler *c, ASTNode *condition) {
+  return emitConditionJumps(c, condition, OP_JUMP_IF_FALSE);
 }
 
 static void compileBinOp(ASTNode *node, Compiler *c) {
   BinOpNode *bin = (BinOpNode *)node;
   int slot;
   int8_t imm;
+
+  if (bin->operTok.type == TOK_AND || bin->operTok.type == TOK_OR) {
+    JumpList *whenFalse = emitConditionJumps(c, node, OP_LOGIC_JUMP_IF_FALSE);
+    emitLoadInt(c, 1);
+    int end = emitJump(c, OP_JUMP);
+    patchJumps(c, whenFalse);
+    emitLoadInt(c, 0);
+    patchJump(c, end);
+    return;
+  }
 
   if ((bin->operTok.type == TOK_PLUS || bin->operTok.type == TOK_MINUS) &&
       matchLocalIntConst(c, node, &slot, &imm)) {
@@ -1199,26 +1305,26 @@ static void compileIf(ASTNode *node, Compiler *c) {
   int endJumps[n->elifCount + 2];
   int endJumpCount = 0;
 
-  int toNext = emitJumpIfFalse(c, n->condition);
+  JumpList *toNext = emitJumpIfFalse(c, n->condition);
   
-  compileNode(n->thenExpr, c);
+  compileBlock(n->thenExpr, c);
 
   setPosFromNode(c, node);
   endJumps[endJumpCount++] = emitJump(c, OP_JUMP);
-  patchJump(c, toNext);
+  patchJumps(c, toNext);
 
   for (size_t i = 0; i < n->elifCount; i++) {
     toNext = emitJumpIfFalse(c, n->elifConds[i]);
 
-    compileNode(n->elifExprs[i], c);
+    compileBlock(n->elifExprs[i], c);
 
     setPosFromNode(c, node);
     endJumps[endJumpCount++] = emitJump(c, OP_JUMP);
-    patchJump(c, toNext);
+    patchJumps(c, toNext);
   }
 
   if (n->elseExpr) {
-    compileNode(n->elseExpr, c);
+    compileBlock(n->elseExpr, c);
   } else {
     setPosFromNode(c, node);
     emitLoadInt(c, 0);
@@ -1260,6 +1366,12 @@ static void compileDiscardResult(ASTNode *node, Compiler *c) {
     emitByte(c, OP_POP);
 }
 
+static void compileBlockDiscard(ASTNode *node, Compiler *c) {
+  int scope = beginScope(c);
+  compileDiscardResult(node, c);
+  endScope(c, scope);
+}
+
 /*
  * Statement-position IF: each branch leaves no value on the stack.
  * This avoids materializing and popping the implicit false value
@@ -1272,32 +1384,32 @@ static void compileIfDiscard(ASTNode *node, Compiler *c) {
   int endJumpCount = 0;
   bool hasElse = n->elseExpr != NULL;
 
-  int toNext = emitJumpIfFalse(c, n->condition);
-  compileDiscardResult(n->thenExpr, c);
+  JumpList *toNext = emitJumpIfFalse(c, n->condition);
+  compileBlockDiscard(n->thenExpr, c);
 
   if (n->elifCount > 0 || hasElse) {
     setPosFromNode(c, node);
     endJumps[endJumpCount++] = emitJump(c, OP_JUMP);
-    patchJump(c, toNext);
+    patchJumps(c, toNext);
   } else {
-    patchJump(c, toNext);
+    patchJumps(c, toNext);
   }
 
   for (size_t i = 0; i < n->elifCount; i++) {
     toNext = emitJumpIfFalse(c, n->elifConds[i]);
-    compileDiscardResult(n->elifExprs[i], c);
+    compileBlockDiscard(n->elifExprs[i], c);
 
     if (i + 1 < n->elifCount || hasElse) {
       setPosFromNode(c, node);
       endJumps[endJumpCount++] = emitJump(c, OP_JUMP);
-      patchJump(c, toNext);
+      patchJumps(c, toNext);
     } else {
-      patchJump(c, toNext);
+      patchJumps(c, toNext);
     }
   }
 
   if (hasElse) {
-    compileDiscardResult(n->elseExpr, c);
+    compileBlockDiscard(n->elseExpr, c);
   }
 
   for (int i = 0; i < endJumpCount; i++)
@@ -1310,12 +1422,14 @@ static void compileWhile(ASTNode *node, Compiler *c) {
   int loopStart = (int)c->chunk->count;
   
   setPosFromNode(c, node);
-  int exitJump = emitJumpIfFalse(c, wn->condition);
+  JumpList *exitJump = emitJumpIfFalse(c, wn->condition);
 
-  LoopInfo info = { .start = loopStart, .breaks = NULL, .continues = NULL, .next = c->loop, .isFor = false };
+  LoopInfo info = { .start = loopStart, .breaks = NULL, .continues = NULL, .next = c->loop, .isFor = false, .tryDepth = c->tryDepth };
   c->loop = &info;
-  
+
+  int savedScope = beginScope(c);
   compileNode(wn->body, c);
+  endScope(c, savedScope);
 
   setPosFromNode(c, node);
   emitByte(c, OP_POP);
@@ -1332,7 +1446,7 @@ static void compileWhile(ASTNode *node, Compiler *c) {
   
   setPosFromNode(c, node);
   emitLoop(c, loopStart);
-  patchJump(c, exitJump);
+  patchJumps(c, exitJump);
 
   JumpList *bl = info.breaks;
   while (bl) { patchJump(c, bl->offset); bl = bl->next; }
@@ -1368,6 +1482,7 @@ static void compileFor(ASTNode *node, Compiler *c) {
 
   int loopStart = (int)c->chunk->count;
   int exitJump = emitJump(c, OP_FOR_ITER);
+  int savedLoopScope = beginScope(c);
   
   int slot = -1;
   if (c->isFunction) {
@@ -1387,9 +1502,11 @@ static void compileFor(ASTNode *node, Compiler *c) {
 
   emitByte(c, OP_POP);
 
-  LoopInfo info = { .start = loopStart, .breaks = NULL, .continues = NULL, .next = c->loop, .isFor = true };
+  LoopInfo info = { .start = loopStart, .breaks = NULL, .continues = NULL, .next = c->loop, .isFor = true, .tryDepth = c->tryDepth };
   c->loop = &info;
+
   compileNode(fn->body, c);
+  endScope(c, savedLoopScope);
   emitByte(c, OP_POP);
 
   /* Patch continues to the back-edge (re-run FOR_ITER). */
@@ -1442,6 +1559,7 @@ static void compileFunction(ASTNode *node, Compiler *c) {
   fc.filename = c->filename;
   fc.sourcetext = c->sourcetext;
   fc.isFunction = true;
+  fc.depth = c->depth;
   fc.funcName = fn->name;
   fc.funcObj = (Object*)func;
   fc.funcParamCount = fn->paramCount;
@@ -1466,7 +1584,14 @@ static void compileFunction(ASTNode *node, Compiler *c) {
     compileProgram(fn->body, &fc);
   else
     compileNode(fn->body, &fc);
-  
+
+  if (fc.err && *fc.err) {
+    freeFastOps(&fc);
+    freeChunk(fc.chunk);
+    freeObject((Object *)func);
+    return;
+  }
+
   setPosFromNode(&fc, node);
   emitByte(&fc, OP_HALT);
 
@@ -1512,7 +1637,11 @@ static void compileTryCatch(ASTNode *node, Compiler *c) {
   setPosFromNode(c, node);
   int catchJump = emitJump(c, OP_TRY_PUSH);
   
+  c->tryDepth++;
+  int savedTryScope = beginScope(c);
   compileNode(tn->body, c);
+  endScope(c, savedTryScope);
+  c->tryDepth--;
 
   setPosFromNode(c, node);
   emitByte(c, OP_TRY_POP);
@@ -1524,13 +1653,24 @@ static void compileTryCatch(ASTNode *node, Compiler *c) {
   patchJump(c, catchJump);
   
   setPosFromNode(c, node);
-  emitByte(c, OP_STORE_VAR);
-  emitConstRef(c, internString(c, tn->errIdentifier.val.s, strlen(tn->errIdentifier.val.s)));
+  int savedCatchScope = beginScope(c);
+  int errSlot = c->isFunction ? addLocal(c, tn->errIdentifier.val.s, true, false) : -1;
+  if (c->isFunction && errSlot < 0) {
+    compileError(c, node, "Too many local variables (max 256).");
+    return;
+  }
+  if (errSlot >= 0) {
+    emitBytes(c, OP_STORE_LOCAL, (uint8_t)errSlot);
+  } else {
+    emitByte(c, OP_STORE_VAR);
+    emitConstRef(c, internString(c, tn->errIdentifier.val.s, strlen(tn->errIdentifier.val.s)));
+  }
 
   setPosFromNode(c, node);
   emitByte(c, OP_POP);
   
   compileNode(tn->errHandler, c);
+  endScope(c, savedCatchScope);
   
   setPosFromNode(c, node);
   patchJump(c, endJump);
@@ -1815,6 +1955,7 @@ static void compileClass(ASTNode *node, Compiler *c) {
   cc.err = c->err,
   cc.filename = c->filename,
   cc.sourcetext = c->sourcetext,
+  cc.depth = c->depth;
 
   cc.chunk->filename = c->filename;
   cc.chunk->sourcetext = c->sourcetext;
@@ -1825,6 +1966,12 @@ static void compileClass(ASTNode *node, Compiler *c) {
     compileProgram(cn->body, &cc);
   else
     compileNode(cn->body, &cc);
+
+  if (cc.err && *cc.err) {
+    freeChunk(cc.chunk);
+    freeObject((Object *)class);
+    return;
+  }
 
   setPosFromNode(&cc, node);
   emitByte(&cc, OP_HALT);
@@ -1859,7 +2006,10 @@ static void compileDoNode(ASTNode* node, Compiler* c) {
   DoNode* dn = (DoNode*)node;
 
   bool savedIsFunction = c->isFunction;
-  int savedLocalCount = c->localCount;
+  int savedDoScopeBase = c->doScopeBase;
+  int savedScope = beginScope(c);
+
+  c->doScopeBase = c->localCount; // names from outside the block are shadowed
 
   c->isFunction = true;
 
@@ -1869,11 +2019,18 @@ static void compileDoNode(ASTNode* node, Compiler* c) {
     compileNode(dn->body, c);
 
   c->isFunction = savedIsFunction;
-  c->localCount = savedLocalCount;
+  c->doScopeBase = savedDoScopeBase;
+  endScope(c, savedScope);
 }
 
 static void compileNode(ASTNode *node, Compiler *c) {
   if (!node || *c->err) return;
+
+  if (++c->depth > MAX_COMPILE_DEPTH) {
+    --c->depth;
+    compileError(c, node, "Expression too deeply nested.");
+    return;
+  }
 
   switch (node->type) {
     case NODE_NUMBER: compileNumber(node, c); break;
@@ -1901,6 +2058,7 @@ static void compileNode(ASTNode *node, Compiler *c) {
     case NODE_BREAK:
       if (c->loop) {
         setPosFromNode(c, node);
+        for (int t = c->tryDepth; t > c->loop->tryDepth; t--) emitByte(c, OP_TRY_POP);
         
         if (c->loop->isFor) {
           emitByte(c, OP_POP); // index
@@ -1912,25 +2070,26 @@ static void compileNode(ASTNode *node, Compiler *c) {
         JumpList *bl = arenaAlloc(objectArena, sizeof(JumpList));
         bl->offset = j; bl->next = c->loop->breaks; c->loop->breaks = bl;
       } else {
-        compileWarn(c, getNodeStart(node), getNodeEnd(node),
-          "'BREAK' used outside of a loop. This statement will have no effect.");
+        compileError(c, node, "'BREAK' used outside of a loop.");
       }
       break;
     case NODE_CONTINUE:
       if (c->loop) {
         setPosFromNode(c, node);
+        for (int t = c->tryDepth; t > c->loop->tryDepth; t--) emitByte(c, OP_TRY_POP);
         int j = emitJump(c, OP_JUMP);
         JumpList *cl = arenaAlloc(objectArena, sizeof(JumpList));
         cl->offset = j; cl->next = c->loop->continues; c->loop->continues = cl;
       } else {
-        compileWarn(c, getNodeStart(node), getNodeEnd(node),
-          "'CONTINUE' used outside of a loop. This statement will have no effect.");
+        compileError(c, node, "'CONTINUE' used outside of a loop.");
       }
 
       break;
     case NODE_PROGRAM: compileProgram(node, c); break;
     default: break;
   }
+
+  --c->depth;
 }
 
 Chunk *compileAST(ASTNode *ast, Error **err, char *filename, char *sourcetext) {
@@ -2162,6 +2321,10 @@ void disassembleChunk(Chunk *chunk, const char *name) {
       case OP_JUMP_IF_FALSE: {
         uint8_t lo = chunk->code[++i], hi = chunk->code[++i];
         printf("OP_JUMP_IF_FALSE %d\n", (int16_t)(((uint16_t)hi << 8) | lo)); break;
+      }
+      case OP_LOGIC_JUMP_IF_FALSE: {
+        uint8_t lo = chunk->code[++i], hi = chunk->code[++i];
+        printf("OP_LOGIC_JUMP_IF_FALSE %d\n", (int16_t)(((uint16_t)hi << 8) | lo)); break;
       }
 
       case OP_JUMP_IF_LOCAL_LT_CONST:

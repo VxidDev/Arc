@@ -64,6 +64,9 @@ typedef struct VM {
   char *filename;
   char *sourcetext;
 
+  bool exitRequested;
+  int64_t exitCode;
+
   CallFrame *exitFrame;
   Value *localsLimit;
   Value *stackEnd;
