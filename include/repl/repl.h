@@ -9,7 +9,7 @@
 
 #define _MAJOR_VER 0u
 #define _MINOR_VER 7u
-#define _PATCH_VER 0u
+#define _PATCH_VER 1u
 
 #ifndef ARC_LIB_DIR
   #ifdef _WIN32

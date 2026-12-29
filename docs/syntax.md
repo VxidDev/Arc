@@ -1,4 +1,4 @@
-# Language Reference - Arc v0.7.0
+# Language Reference - Arc v0.7.1
 
 This is how Arc looks when you write it, and how it behaves when you run it.
 

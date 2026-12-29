@@ -1,4 +1,4 @@
-# Arc - v0.7.0
+# Arc - v0.7.1
 
 Arc is a small, stack based programming language that compiles to its own bytecode and runs on a fast virtual machine. It is easy to read, easy to hack, and built to be practical. You write simple code, it gets compiled to compact bytecode, and the VM runs it with a direct dispatch loop, specialized fast paths, pooled objects, and lazy arena memory.
 
@@ -32,7 +32,7 @@ Standard library: [I/O](docs/stdlib/io.md) | [Types](docs/stdlib/typing.md) | [P
 
 **Helpful diagnostics.** Errors show file, line, column, the source line, and a caret that points at the problem. The compiler also warns, for example if you write `RETURN` outside a function, and it will point at the exact spot. Failing scripts exit with a non-zero code. Warnings are yellow, they do not stop compilation, and they go to stdout with file and line info.
 
-**Tooling you expect.** `--version` prints `Arc - version 0.7.0`, `--help` lists flags, `--debug` dumps tokens, AST, and bytecode, `--code` runs a string, and there are flags for float precision, colors, pool size, arena size, last result, and more. Sanitizer builds work with `make debug`.
+**Tooling you expect.** `--version` prints `Arc - version 0.7.1`, `--help` lists flags, `--debug` dumps tokens, AST, and bytecode, `--code` runs a string, and there are flags for float precision, colors, pool size, arena size, last result, and more. Sanitizer builds work with `make debug`.
 
 ## Requirements
 
