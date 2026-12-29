@@ -352,6 +352,7 @@ void startServer(Axionet* server) {
                     if (r <= 0) break;
 
                     total += r;
+                    buf[total] = '\0';
 
                     if (strstr(buf, "\r\n\r\n")) break;
                 }

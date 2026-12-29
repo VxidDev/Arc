@@ -33,7 +33,10 @@ typedef struct ArcJsonLexer {
   String* s;
   ArcJsonToken currentTok;
   size_t cursor;
+  int depth;
 } ArcJsonLexer;
+
+#define ARCJSON_MAX_DEPTH 1024
 
 const char *arcTokenRepr(ArcJsonToken tok) {
   switch (tok.type) {
@@ -54,54 +57,61 @@ ArcJsonToken arcJson_getNextToken(ArcJsonLexer* lexer);
 Object* arcJson_parseObject(ArcJsonLexer *lexer) { 
   size_t size = 0;
   size_t capacity = 8;
+  Object* k = NULL;
+  Object* v = NULL;
+  Object* error = NULL;
+
+  if (++lexer->depth > ARCJSON_MAX_DEPTH) {
+    return (Object*)initProgramError("JSON is nested too deeply.");
+  }
 
   Object** objects = malloc(sizeof(Object*) * capacity);
 
   if (!objects) {
-    return NULL;
+    return (Object*)initProgramError("Failed to parse JSON. (Memory Error)");
   }
 
-  ArcJsonToken current = arcJson_getNextToken(lexer); // consumes '{'
+  ArcJsonToken current = arcJson_getNextToken(lexer); // first key or '}'
   
   while (current.type != ARCJSON_END && current.type != ARCJSON_TOK_RCURLBRACK) {
     if (current.type != ARCJSON_TOK_STRING) {
-      return (Object*)initProgramError("Key must be a string.");
+      error = (Object*)initProgramError("Key must be a string.");
+      goto fail;
     }
 
-    Object* k = (Object*)initString(current.val.s.s, current.val.s.len); 
-
-    if (!k || k->type == OBJ_ERROR) {
-      return k;
-    }
+    k = (Object*)initString(current.val.s.s, current.val.s.len); 
+    if (!k) goto fail;
 
     current = arcJson_getNextToken(lexer); // consumes colon 
 
     if (current.type != ARCJSON_TOK_COLON) {
-      return (Object*)initProgramError("Expected ':'.");
+      error = (Object*)initProgramError("Expected ':'.");
+      goto fail;
     }
  
-    Object* v = arcJson_parseValue(lexer); // consumes value 
+    v = arcJson_parseValue(lexer); // consumes value 
 
     if (!v || v->type == OBJ_ERROR) {
-      return v;
+      error = v;
+      v = NULL;
+      goto fail;
+    }
+
+    if (size >= capacity) {
+      void* tmp = realloc(objects, sizeof(Object*) * capacity * 2);
+      if (!tmp) goto fail;
+
+      capacity *= 2;
+      objects = tmp;
     }
   
     Object *kv[2] = {k, v};
     List* l = initList(kv, 2, 2);
-
-    if (size + 1 > capacity) {
-      capacity *= 2;
-
-      void* tmp = realloc(objects, sizeof(Object*) * capacity);
-
-      if (!tmp) {
-        return NULL;
-      }
-
-      objects = tmp;
-    }
+    if (!l) goto fail;
 
     objects[size++] = (Object*)l;
+    k = NULL;
+    v = NULL;
     
     current = arcJson_getNextToken(lexer);
 
@@ -109,11 +119,25 @@ Object* arcJson_parseObject(ArcJsonLexer *lexer) {
       current = arcJson_getNextToken(lexer);
     }
   }
+
+  if (current.type != ARCJSON_TOK_RCURLBRACK) {
+    error = (Object*)initProgramError("Expected '}'.");
+    goto fail;
+  }
    
   Object* obj = (Object*)initList(objects, size, capacity);
   free(objects);
+  lexer->depth--;
 
   return obj;
+
+fail:
+  freeObject(k);
+  freeObject(v);
+  for (size_t i = 0; i < size; i++) freeObject(objects[i]);
+  free(objects);
+
+  return error ? error : (Object*)initProgramError("Failed to parse JSON. (Memory Error)");
 }
 
 Object* arcJson_parseValue(ArcJsonLexer* lexer) {
@@ -133,8 +157,9 @@ Object* arcJson_parseValue(ArcJsonLexer* lexer) {
     return arcJson_parseObject(lexer); 
   }
   
-  printf("Invalid JSON value, Token type: %s\n", arcTokenRepr(current));
-  return NULL; 
+  char buf[96];
+  snprintf(buf, sizeof(buf), "Invalid JSON value. (Token type: %s)", arcTokenRepr(current));
+  return (Object*)initProgramError(buf);
 }
 
 ArcJsonToken arcJson_getNextToken(ArcJsonLexer* lexer) { 
@@ -143,8 +168,13 @@ ArcJsonToken arcJson_getNextToken(ArcJsonLexer* lexer) {
   size_t len = 0;
   
   char *s = lexer->s->value;
+  size_t total = (size_t)lexer->s->len;
   
-  while (s[lexer->cursor] <= ' ') lexer->cursor++;
+  while (lexer->cursor < total && (unsigned char)s[lexer->cursor] <= ' ') lexer->cursor++;
+
+  if (lexer->cursor >= total) {
+    return (ArcJsonToken){ARCJSON_END, {.i = 0}};
+  }
 
   switch (s[lexer->cursor++]) {
     case '{': type = ARCJSON_TOK_LCURLBRACK; goto end;
@@ -153,11 +183,15 @@ ArcJsonToken arcJson_getNextToken(ArcJsonLexer* lexer) {
     case ',': type = ARCJSON_TOK_COMMA; goto end;  
     case '\"': {
       size_t start = lexer->cursor;
-      char *closing = memchr(s + start, '\"', lexer->s->len - start);
-      len = closing - (s + start);
+      char *closing = memchr(s + start, '\"', total - start);
+      if (!closing) {
+        lexer->cursor = total;
+        return (ArcJsonToken){ARCJSON_END, {.i = 0}};
+      }
+      len = (size_t)(closing - (s + start));
       *closing = '\0';
       
-      lexer->cursor = (closing - s) + 1;
+      lexer->cursor = (size_t)(closing - s) + 1;
 
       type = ARCJSON_TOK_STRING;
       value = &s[start];
@@ -178,7 +212,6 @@ ArcJsonToken arcJson_getNextToken(ArcJsonLexer* lexer) {
 
 
       if (errno == ERANGE || (*endptr != '\0' && *endptr != '}' && *endptr != ']' && *endptr != ',' && *endptr > ' ')) {
-        printf("Cursor at: %c\n", *endptr);
         return (ArcJsonToken){ARCJSON_END, {.i = 0}};
       }
 
@@ -202,7 +235,7 @@ Object* arcJson_loads(Object** args, size_t argCount) {
   String* jsonString = (String*)args[0];
   String* copiedString = initString(jsonString->value, jsonString->len);
 
-  ArcJsonLexer lexer = (ArcJsonLexer){copiedString, {0}, 0};
+  ArcJsonLexer lexer = (ArcJsonLexer){copiedString, {0}, 0, 0};
  
   Object* map = arcJson_parseValue(&lexer);
   

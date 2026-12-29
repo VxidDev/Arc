@@ -9,7 +9,7 @@ class JSONMap
 end
 
 fn to_json(str) then
-  tokens = json_lexer(str)
+  var tokens = json_lexer(str)
   return json_parse_value(tokens, 0)[1]
 end
 

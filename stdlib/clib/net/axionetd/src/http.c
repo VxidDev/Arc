@@ -23,7 +23,9 @@ bool _extract_method(AxioRequest *request) {
 }
 
 bool _extract_path(AxioRequest *request) {
-    if (!request->raw) return false;
+    // The method must be followed by a space. Skipping any other character
+    // could step past the end of the request.
+    if (!request->raw || *request->raw != ' ') return false;
 
     request->raw++;
 
@@ -35,7 +37,6 @@ bool _extract_path(AxioRequest *request) {
     }
 
     request->path[i] = '\0';
-    request->raw += i;
     return (i > 0);
 }
 
@@ -45,8 +46,16 @@ bool _extract_headers(AxioRequest* request) {
 
     p += 2; // skip "\r\n"
 
+    char *body = NULL;
     char *end = strstr(p, "\r\n\r\n");
-    if (end) *end = '\0';
+    if (end) {
+        body = end + 4;
+        *end = '\0';
+    } else if (p[0] == '\r' && p[1] == '\n') {
+        // No headers: the blank line immediately follows the request line.
+        body = p + 2;
+        *p = '\0';
+    }
 
     int count = 0;
     
@@ -75,14 +84,15 @@ bool _extract_headers(AxioRequest* request) {
             request->headers[count].value = value;
 
             if (!request->contentTypeSet && strcmp(request->headers[count].key, "Content-Type") == 0) {
-                int i = 0;
+                size_t i = 0;
 
-                for (; *line && i < 64; i++) {
+                while (value[i] && i < sizeof(request->contentType) - 1) {
                     request->contentType[i] = value[i];
-                } 
+                    i++;
+                }
 
-                request->contentTypeSet = true;
                 request->contentType[i] = '\0';
+                request->contentTypeSet = true;
             }
 
             count++;
@@ -90,6 +100,7 @@ bool _extract_headers(AxioRequest* request) {
     }
     
     request->headerAmount = count;
+    request->raw = body;
     return true;
 } 
 
@@ -164,14 +175,12 @@ bool _parse_query_params(AxioRequest* request, axio_MemoryPool *queryPool) {
 
 
 bool AxioRequest_parseJSON(AxioRequest* request) {
-    if (strcmp(request->contentType, "application/json") != 0) {
+    if (!request || !request->contentTypeSet || strcmp(request->contentType, "application/json") != 0) {
         return false;
     }
 
-    char *body = request->headers[request->headerAmount - 1].value + strlen(request->headers[request->headerAmount - 1].value); // Beginning of body
+    char *body = request->raw; // Beginning of body
     if (!body) return false;
-
-    body += 4;
 
     request->json = yyjson_read(body, strlen(body), 0);
 
@@ -184,6 +193,7 @@ bool parseRequest(AxioRequest *request, char *buf, axio_MemoryPool *queryPool) {
     }
 
     request->contentTypeSet = false;
+    request->contentType[0] = '\0';
     request->raw = buf;
 
     if (!_extract_method(request)) { // Load method (e.g "GET") to request->method or handle error
@@ -338,5 +348,5 @@ void HTMLResponse(AxioResponse* resp, const char* body, const int status, AxioHe
     char* value = "text/html";
     h[headerAmount] = (AxioHeader){key, value, strlen(key), strlen(value)};
 
-    initResponse(resp, body, status, h, headerAmount, responsePool);
+    initResponse(resp, body, status, h, headerAmount + 1, responsePool);
 }

@@ -8,4 +8,5 @@ fn get_item(pairs, key) then
       return pair[1]
     end
   end
+  return null
 end

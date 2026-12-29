@@ -45,7 +45,7 @@ fn json_make_string_token(json_str, json_len, idx) then
   var buf = string_buffer()
 
   while idx < json_len then
-    c = json_str[idx]
+    var c = json_str[idx]
     idx = idx + 1
 
     if c == "\"" then 
@@ -65,7 +65,7 @@ fn json_make_digit_token(json_str, json_len, idx) then
   var buf = string_buffer()
 
   while idx < json_len then
-    c = json_str[idx]
+    var c = json_str[idx]
 
     if not is_digit(c) then 
       break
@@ -77,8 +77,9 @@ fn json_make_digit_token(json_str, json_len, idx) then
     
   var str = string_finish(buf)
   var token = JSONToken()
+  token.init(token, JSON_TOK_INT, to_int(str))
 
-  return [token.init(token, JSON_TOK_INT, to_int(str)), idx]
+  return [token, idx]
 end 
 
 fn json_lexer(json_str) then 
@@ -100,8 +101,8 @@ fn json_lexer(json_str) then
   comma_tok.init(comma_tok, JSON_TOK_COMMA, 0)
 
   while idx < len then
-    c = json_str[idx]
-    ch = char_at(json_str, idx)
+    var c = json_str[idx]
+    var ch = char_at(json_str, idx)
     idx = idx + 1
 
     if ch <= ' ' then
@@ -119,8 +120,8 @@ fn json_lexer(json_str) then
     end
 
     if c == "\"" then 
-      res = json_make_string_token(json_str, len, idx)
-      token = res[0]
+      var res = json_make_string_token(json_str, len, idx)
+      var token = res[0]
       idx = res[1]
 
       append_list(tokens, token)
@@ -138,8 +139,8 @@ fn json_lexer(json_str) then
     end 
 
     if is_digit(c) then 
-      res = json_make_digit_token(json_str, len, idx - 1)
-      token = res[0]
+      var res = json_make_digit_token(json_str, len, idx - 1)
+      var token = res[0]
       idx = res[1]
 
       append_list(tokens, token)

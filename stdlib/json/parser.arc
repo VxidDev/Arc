@@ -18,19 +18,16 @@ fn json_parse_object(tokens, idx) then
   
   var objects = []
 
-  while tokens[idx].type != JSON_TOK_RCURLBRACK then 
-    if not (idx < len) then 
-      RuntimeError("Expected '}'.")
-    end 
+  while (idx < len) and (tokens[idx].type != JSON_TOK_RCURLBRACK) then 
 
     if tokens[idx].type != JSON_TOK_STRING then 
       RuntimeError("Key must be a string.")
     end
 
-    res = json_parse_value(tokens, idx)
+    var res = json_parse_value(tokens, idx)
 
     idx = res[0]
-    key = res[1]
+    var key = res[1]
 
     if not (idx < len) or (tokens[idx].type != JSON_TOK_COLON) then 
       RuntimeError("Expected ':'.")
@@ -42,10 +39,10 @@ fn json_parse_object(tokens, idx) then
       RuntimeError("Expected value.")
     end 
 
-    res = json_parse_value(tokens, idx)
+    var valRes = json_parse_value(tokens, idx)
     
-    idx = res[0]
-    val = res[1]
+    idx = valRes[0]
+    var val = valRes[1]
 
     append_list(objects, [key, val])
  
@@ -53,7 +50,11 @@ fn json_parse_object(tokens, idx) then
       idx = idx + 1
     end
   end 
-  
+
+  if not (idx < len) then 
+    RuntimeError("Expected '}'.")
+  end 
+
   idx = idx + 1 # skip '}'
 
   return [idx, objects]

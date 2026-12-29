@@ -9,23 +9,40 @@ END
 FN logn(x) THEN
   IF x <= 0 THEN
     RETURN 0
-  END 
-
-  VAR y = 1
-  
-  WHILE exp(y) < x THEN
-    y = y + 1
   END
 
-  VAR i = 0
-
-  WHILE i < 20 THEN
-    y = y + x * exp(-y) - 1
-
-    i = i + 1
+  # infinity never shrinks, so the loop below would not end
+  IF x == x / 2 THEN
+    RETURN x
   END
 
-  y
+  VAR k = 0
+  VAR m = x
+  VAR SQRT2 = 1.4142135623730951
+
+  WHILE m >= SQRT2 THEN
+    m = m / 2
+    k = k + 1
+  END
+
+  WHILE m < 0.7071067811865476 THEN
+    m = m * 2
+    k = k - 1
+  END
+
+  VAR t = (m - 1) / (m + 1)
+  VAR t2 = t * t
+  VAR term = t
+  VAR sum = t
+  VAR n = 3
+
+  WHILE n <= 25 THEN
+    term = term * t2
+    sum = sum + term / n
+    n = n + 2
+  END
+
+  RETURN k * 0.6931471805599453 + 2 * sum
 END
 
 FN log(base, x) THEN
@@ -73,7 +90,7 @@ FN fmod(x, y) THEN
     RETURN 0.0
   END 
 
-  x - floor(x / y + 0.5) * y 
+  x - floor(x / y) * y 
 END 
 
 FN sin(x) THEN
@@ -130,6 +147,9 @@ FN max(x) THEN
 
   IF type == "list" THEN
     VAR len = len_of(x)
+    IF len == 0 THEN
+      RuntimeError("max() expects a non-empty list.")
+    END
     VAR i = 0
 
     WHILE i < len THEN
@@ -154,6 +174,9 @@ FN min(x) THEN
 
   IF type == "list" THEN
     VAR len = len_of(x)
+    IF len == 0 THEN
+      RuntimeError("min() expects a non-empty list.")
+    END
     VAR i = 0
 
     WHILE i < len THEN
