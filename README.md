@@ -1,6 +1,6 @@
-# Arc - v0.7.1
+# Arc - v0.6.0
 
-Arc is a small, stack based programming language that compiles to its own bytecode and runs on a fast virtual machine. It is easy to read, easy to hack, and built to be practical. You write simple code, it gets compiled to compact bytecode, and the VM runs it with a direct dispatch loop, specialized fast paths, pooled objects, and lazy arena memory.
+Arc is a small, stack based programming language that compiles to its own bytecode and runs on a fast virtual machine. It is easy to read, easy to hack, and built to be practical. You write simple code, it gets compiled to compact bytecode, and the VM runs it with a direct dispatch loop, pooled objects, and arena memory.
 
 ## Start Here
 
@@ -16,6 +16,8 @@ If you are new, read the docs in this order:
 
 Standard library: [I/O](docs/stdlib/io.md) | [Types](docs/stdlib/typing.md) | [Properties](docs/stdlib/properties.md) | [String](docs/stdlib/string.md) | [List](docs/stdlib/list.md) | [Sys/Time](docs/stdlib/sys.md) | [Math](docs/stdlib/math.md) | [Assert](docs/stdlib/assert.md) | [JSON](docs/stdlib/json.md) | [Net](docs/stdlib/net.md) | [Mixer](docs/stdlib/mixer.md) | [UI](docs/stdlib/ui.md)
 
+[Extended standard library](docs/stdlib/extensions.md) covers collections, functional helpers, strings, files, paths, time, CLI tools and tests. The Arc wrappers load shared libraries through `__c_tools`. Run `make extensions EXTRAS=1` for JSON codecs, HTTP, SQLite, TOML, regex, CSV, Base64, UUID, processes and archives (native C libraries, see build instructions).
+
 ## What Arc Gives You
 
 **Bytecode VM.** Your source is parsed into an AST, then compiled into a `Chunk` that holds code, constants, and source positions. The VM is a stack machine that dispatches with computed goto. It is small and quick, and it keeps full position info for nice errors.
@@ -24,15 +26,15 @@ Standard library: [I/O](docs/stdlib/io.md) | [Types](docs/stdlib/typing.md) | [P
 
 **Functions and classes.** `FN` gives you first class functions with their own locals. `CLASS` gives you simple objects with dynamic fields. Methods take `self` explicitly, so there is no hidden binding.
 
-**Memory that stays out of your way.** The front end uses arenas for parsing and compiling, and the runtime uses pools for numbers, strings, functions, instances, and pointers. Arenas and pool slabs allocate lazily to keep startup memory small. Strings are reference counted with copy-on-write value semantics, and string buffers can be finalized into normal strings. Caught exceptions release discarded temporaries and frame resources. You can run normally, or pass `--cleanup` to free everything on exit for leak checking.
+**Memory that stays out of your way.** The front end uses arenas for parsing and compiling, the runtime uses pools for numbers, strings, functions, and instances. Strings are reference counted with copy-on-write value semantics, and string buffers can be finalized into normal strings. You can run normally, or pass `--cleanup` to free everything on exit for leak checking.
 
-**FFI.** Load a shared library with `dl_open`, look up a symbol with `dl_sym`, call it like a normal function. Native handles and addresses are reference-counted `Pointer` values with clear ownership rules, not integers. Works for `.so` on Linux, `.dylib` on macOS, `.dll` on Windows.
+**FFI.** Load a shared library with `dl_open`, look up a symbol with `dl_sym`, call it like a normal function. Works for `.so` on Linux, `.dylib` on macOS, `.dll` on Windows.
 
 **Standard library.** File and stream I/O, copy-on-write strings and mutable string buffers, lists, type and property helpers, math, time, sys, JSON in pure Arc and in fast C, plus optional `net`, `mixer`, `ui`, and `image` when you build the clibs.
 
-**Helpful diagnostics.** Errors show file, line, column, the source line, and a caret that points at the problem. The compiler also warns, for example if you write `RETURN` outside a function, and it will point at the exact spot. Failing scripts exit with a non-zero code. Warnings are yellow, they do not stop compilation, and they go to stdout with file and line info.
+**Helpful diagnostics.** Errors show file, line, column, the source line, and a caret that points at the problem. The compiler also warns. For example it will warn if you write `BREAK` outside a loop or `RETURN` outside a function, and it will point at the exact spot. Warnings are yellow, they do not stop compilation, and they go to stdout with file and line info.
 
-**Tooling you expect.** `--version` prints `Arc - version 0.7.1`, `--help` lists flags, `--debug` dumps tokens, AST, and bytecode, `--code` runs a string, and there are flags for float precision, colors, pool size, arena size, last result, and more. Sanitizer builds work with `make debug`.
+**Tooling you expect.** `--version` prints `Arc - version 0.6.0`, `--help` lists flags, `--debug` dumps tokens, AST, and bytecode, `--code` runs a string, and there are flags for float precision, colors, pool size, arena size, last result, and more. Sanitizer builds work with `make debug`.
 
 ## Requirements
 
@@ -60,7 +62,7 @@ make release
 ./arc -c 'print("hello from -c")'
 
 # run the test suite
-make test       # builds dev, runs the test suite against this checkout's stdlib
+make test       # builds dev, runs 35+ .arc tests and 6 warning checks
 
 # install release binary and stdlib
 sudo make install                 # to /usr
@@ -141,9 +143,9 @@ VAL_UNDEF, VAL_NULL, VAL_INT, VAL_FLOAT, VAL_OBJ
 make test
 ```
 
-You will see `PASS` or `FAIL` per file, plus checks for compiler diagnostics, exit codes, and interactive mode. A test must exit with `0` and print `passed`; a crash or a timeout is a failure. The four `test_clib_*.arc` files open windows, play audio, or need the network, so they are skipped: run them by hand.
+You will see `PASS` or `FAIL` per file, plus a warning suite. Skipped tests mean you did not build an optional native lib (`image`, `mixer`, `ui`, `c_tools`). `test_clib_net` needs a live Beeceptor endpoint and is expected to fail offline. Warning tests check that `BREAK` or `CONTINUE` outside a loop warns, `RETURN` outside a function warns, and correct uses stay quiet.
 
-Tests live in `tests/*.arc`. The shell checks next to them are run by `make test`. Run `make test-clib` to test the native JSON and web server code (needs `libcurl` and `yyjson`), and `make test-leaks` to build the ASan debug binary and execute the LeakSanitizer cleanup regression checks in `tests/test_leaks.sh`.
+Tests live in `tests/*.arc`. Warning checks live in `tests/test_warnings.sh` and are run by `make test`.
 
 ## License
 
