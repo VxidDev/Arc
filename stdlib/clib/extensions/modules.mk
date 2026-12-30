@@ -1,6 +1,9 @@
 # Included by the root makefile. Only the modules link their own dependencies.
 EXT_SRC := stdlib/clib/extensions
 EXT_NAMES := core platform
+ifeq ($(EXTRAS),1)
+  EXT_NAMES += codecs structured compression http process regex sqlite
+endif
 
 EXT_SUFFIX := so
 EXT_LINK := -shared
