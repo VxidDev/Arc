@@ -80,7 +80,7 @@ All of these pop `a` and `b` (or `a` for unary) and push the result. The fast pa
 
 **`OP_NOT`**
 * Stack: `..., a -> ..., !a`
-* Does: logical not for `VAL_INT`/`VAL_FLOAT`, else `TypeError` (including pointers).
+* Does: evaluates `!isTruthy(a)`, frees `a`, and pushes `VAL_INT(0 or 1)` (works on numbers, `null`, strings, lists, pointers, and other values).
 
 ## Control Flow
 

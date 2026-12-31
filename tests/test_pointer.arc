@@ -33,6 +33,7 @@ if lib then
   lib_truthy = 1
 end
 assert_true(lib_truthy == 1, "non-null pointer is truthy")
+assert_eq(not lib, 0, "not on non-null pointer is false")
 
 # --- FFI pointer handles, returns, identity, and null pointer ---
 
@@ -76,6 +77,7 @@ if missing_ptr then
   missing_truthy = 1
 end
 assert_true(missing_truthy == 0, "null Pointer is falsy")
+assert_eq(not missing_ptr, 1, "not on null Pointer is true")
 
 # --- FFI calls and conversions ---
 
@@ -251,6 +253,10 @@ if make_owned_ptr != null and cleanup_count_ptr != null and cleanup_reset_ptr !=
   assert_eq(pointer_cleanup_count(), 1, "shared pointer cleanup runs once")
 
   pointer_cleanup_reset()
+  assert_eq(not make_owned_pointer(), 0, "not on owned pointer evaluates truthiness")
+  assert_eq(pointer_cleanup_count(), 1, "not releases temporary pointer reference")
+
+  pointer_cleanup_reset()
   assert_eq(force_free_pointer(), 1, "forceFreeObject cleans up an owned pointer once")
   assert_eq(pointer_cleanup_count(), 1, "forced pointer cleanup count")
 end
@@ -410,14 +416,6 @@ catch e then
   caught = 1
 end
 expect_caught(caught, "unary minus on pointer")
-
-caught = 0
-try
-  var r = not string_ptr_a
-catch e then
-  caught = 1
-end
-expect_caught(caught, "not on pointer")
 
 caught = 0
 try

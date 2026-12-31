@@ -2,7 +2,7 @@
 
 Arc can load a shared library at runtime and call its functions as if they were Arc functions. The bridge is built on `libffi` and on `dlopen`/`dlsym`/`dlclose` in `src/builtIns/ctools.c` and `src/c-bridge.c`.
 
-Native addresses are represented by a dedicated `Pointer` object, never by an integer. `typeof(pointer)` returns `"pointer"`, and pointers print and convert with `to_string` as `<pointer 0x...>`. Non-null pointers are truthy and null pointers are falsy. Pointer `==`/`!=` compares addresses (including `pointer == null` for a null Pointer), but pointer arithmetic, ordering, indexing, property access, calls, iteration, and integer conversion raise catchable type errors.
+Native addresses are represented by a dedicated `Pointer` object, never by an integer. `typeof(pointer)` returns `"pointer"`, and pointers print and convert with `to_string` as `<pointer 0x...>`. Non-null pointers are truthy and null pointers are falsy (for `IF`, `WHILE`, and `NOT`). Pointer `==`/`!=` compares addresses (including `pointer == null` for a null Pointer), while pointer arithmetic, ordering, `AND`/`OR`, indexing, property access, calls, iteration, and integer conversion raise catchable type errors.
 
 ## What You Can Do
 

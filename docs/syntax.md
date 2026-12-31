@@ -178,11 +178,11 @@ Arc gives you the familiar set:
 
 * **Arithmetic:** `+` `-` `*` `/` `^` (power) and unary `-` and `+`
 * **Comparison:** `==` `!=` `<` `>` `<=` `>=` - each pushes `1` or `0`
-* **Logical:** `AND` `OR` `NOT` (all case insensitive). `AND` binds tighter than `OR`. Both give `1` or `0`, and the right side only runs when the left side does not already decide the result.
+* **Logical:** `AND` `OR` `NOT` (all case insensitive). `AND` binds tighter than `OR`. All three give `1` or `0`: `AND` and `OR` short-circuit so the right side only runs when the left side does not decide the result, and `NOT` negates truthiness (`0`, `0.0`, `null`, `""`, `[]`, and null pointers are falsy; non-zero numbers, non-empty strings/lists, non-null pointers, and other objects are truthy).
 
 Comparisons on numbers use `double` or `int64_t` directly on the `Value` stack for speed. `OP_DIV` checks for `0` and raises `ValueError: Division by zero`. String `+` concatenates, and string `* int` repeats; string growth paths have overflow guards, and an oversized concatenation or repetition raises `ValueError`.
 
-Native addresses are opaque `Pointer` values (typically from FFI) with `typeof(pointer) == "pointer"`. They print as `<pointer 0x...>`; non-null pointers are truthy and null pointers are falsy. Only `==` and `!=` are allowed on pointers, comparing the addresses (a null pointer equals `null`). Pointer arithmetic, ordering, indexing, calls, property access, iteration, and conversion with `to_int` raise catchable type errors. See [FFI](ffi.md) for the full pointer model.
+Native addresses are opaque `Pointer` values (typically from FFI) with `typeof(pointer) == "pointer"`. They print as `<pointer 0x...>`; non-null pointers are truthy and null pointers are falsy, so `IF`, `WHILE`, and `NOT` treat null pointers as false and non-null pointers as true. Binary comparisons `==` and `!=` compare addresses (a null pointer equals `null`). Pointer arithmetic, ordering, `AND`/`OR`, indexing, calls, property access, iteration, and conversion with `to_int` raise catchable type errors. See [FFI](ffi.md) for the full pointer model.
 
 Unknown binary or unary operators do not crash. The compiler emits a yellow warning that names the operator and says the operation will be ignored.
 

@@ -930,16 +930,10 @@ Object *vmRun(VM *vm) {
 
     OP_NOT: {
       Value a = POP();
-
-      if (LIKELY(a.type == VAL_INT)) 
-        PUSH(VAL_INT(!AS_INT(a)));
-      else if (a.type == VAL_FLOAT) 
-        PUSH(VAL_INT(!AS_FLOAT(a)));
-      else { 
-        VM_ERR(initTypeError, "Operand must be a number.");
-        freeValue(a);
-        HANDLE_ERROR();
-      }
+      
+      bool res = !isTruthy(a);
+      freeValue(a);
+      PUSH(VAL_INT(res));  
 
       DISPATCH();
     }
