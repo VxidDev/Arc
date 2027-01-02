@@ -119,15 +119,15 @@ all: dev
 dev debug release profile:
 	$(Q)$(MAKE) --no-print-directory CONFIG=$@ select
 
-select: $(BIN)
+select: $(BIN) extensions
 	$(Q)cmp -s $(BIN) $(TARGET) || { cp $(BIN) $(TARGET).new && mv -f $(TARGET).new $(TARGET); }
 
-dev-libs debug-libs release-libs:
+dev-libs debug-libs release-libs: extensions
 	$(Q)for mod in $(CLIB_MODULES); do \
 		$(MAKE) -C $(CLIB_SRC_DIR)/$$mod $(@:-libs=) NATIVE=$(NATIVE) || exit 1; \
 	done
 
-install-libs:
+install-libs: install-extensions
 	$(ECHO) "Installing Arc standard library..."
 	$(Q)install -d $(INSTALL_LIB_DIR)/clib
 	
@@ -195,7 +195,9 @@ install: release-install
 uninstall:
 	$(Q)rm -f $(BINDIR)/$(TARGET)
 
-clean:
+clean: clean-extensions
 	$(Q)rm -rf $(BUILD_ROOT) $(TARGET)
 
 -include $(OBJ:.o=.d)
+
+include stdlib/clib/extensions/modules.mk

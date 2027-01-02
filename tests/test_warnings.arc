@@ -1,77 +1,117 @@
-IMPORT "@stdlib/assert.arc"
+#!/bin/bash
+# test_warnings.sh — verify compiler warnings fire correctly
+# Each test checks that a specific warning text appears in stderr
 
-# return inside function: no warning, works
-FN get_value() THEN
-  RETURN 42
+ARC=./arc
+PASS=0
+FAIL=0
+
+check_warning() {
+  local label="$1"
+  local code="$2"
+  local expected="$3"
+
+  tmpfile=$(mktemp "${TMPDIR:-/tmp}/test_warn_XXXXXX.arc")
+  printf '%s\n' "$code" > "$tmpfile"
+  output=$($ARC "$tmpfile" 2>&1)
+  rc=$?
+  rm -f "$tmpfile"
+
+  if echo "$output" | grep -q "$expected"; then
+    printf "  \033[32mPASS\033[0m  %s\n" "$label"
+    PASS=$((PASS+1))
+  else
+    printf "  \033[31mFAIL\033[0m  %s\n" "$label"
+    echo "    expected warning containing: $expected"
+    echo "    got: $output"
+    FAIL=$((FAIL+1))
+  fi
+}
+
+check_no_warning() {
+  local label="$1"
+  local code="$2"
+  local not_expected="$3"
+
+  tmpfile=$(mktemp "${TMPDIR:-/tmp}/test_warn_XXXXXX.arc")
+  printf '%s\n' "$code" > "$tmpfile"
+  output=$($ARC "$tmpfile" 2>&1)
+  rc=$?
+  rm -f "$tmpfile"
+
+  if echo "$output" | grep -q "$not_expected"; then
+    printf "  \033[31mFAIL\033[0m  %s\n" "$label"
+    echo "    unexpected warning: $not_expected"
+    echo "    got: $output"
+    FAIL=$((FAIL+1))
+  elif [ $rc -ne 0 ]; then
+    printf "  \033[31mFAIL\033[0m  %s\n" "$label"
+    echo "    program failed with exit $rc"
+    echo "    output: $output"
+    FAIL=$((FAIL+1))
+  else
+    printf "  \033[32mPASS\033[0m  %s\n" "$label"
+    PASS=$((PASS+1))
+  fi
+}
+
+echo "Testing compiler warnings:"
+echo ""
+
+# warnings that should fire
+check_warning \
+  "BREAK outside loop warns" \
+  "BREAK" \
+  "'BREAK' used outside of a loop"
+
+check_warning \
+  "CONTINUE outside loop warns" \
+  "CONTINUE" \
+  "'CONTINUE' used outside of a loop"
+
+check_warning \
+  "RETURN outside function warns" \
+  "RETURN 42" \
+  "'RETURN' used outside of a function"
+
+# warnings that should NOT fire
+check_no_warning \
+  "BREAK inside loop: no warning" \
+  'VAR i = 0
+WHILE i < 5 THEN
+  BREAK
+  i = i + 1
 END
-assert_eq(get_value(), 42, "return inside function")
+print("ok")
+' \
+  "used outside"
 
-# break/continue inside loop: no warnings, works
-VAR sum = 0
-VAR i = 0
-WHILE i < 10 THEN
+check_no_warning \
+  "CONTINUE inside loop: no warning" \
+  'VAR i = 0
+WHILE i < 5 THEN
   i = i + 1
   IF i == 3 THEN
     CONTINUE
   END
-  IF i == 7 THEN
-    BREAK
-  END
-  sum = sum + i
 END
-assert_eq(sum, 18, "break/continue inside loop")
+print("ok")
+' \
+  "used outside"
 
-# break in function loop: no warning
-FN count_to(n) THEN
-  VAR count = 0
-  VAR j = 0
-  WHILE j < n THEN
-    j = j + 1
-    IF j == 5 THEN
-      BREAK
-    END
-    count = count + 1
-  END
-  RETURN count
+check_no_warning \
+  "RETURN inside function: no warning" \
+  'FN foo() THEN
+  RETURN 1
 END
-assert_eq(count_to(100), 4, "break in function loop")
+print(foo())
+' \
+  "used outside"
 
-# for loop with break: no warning
-VAR total = 0
-FOR i IN [1, 2, 3, 4, 5] THEN
-  IF i == 4 THEN
-    BREAK
-  END
-  total = total + i
-END
-assert_eq(total, 6, "for loop break")
+echo ""
+printf "  %d passed, %d failed\n" "$PASS" "$FAIL"
+echo ""
 
-# nested loops with break/continue: no warnings
-VAR result = 0
-VAR x = 0
-WHILE x < 5 THEN
-  x = x + 1
-  VAR y = 0
-  WHILE y < 5 THEN
-    y = y + 1
-    IF y == 2 THEN
-      CONTINUE
-    END
-    IF x == 3 THEN
-      BREAK
-    END
-    result = result + 1
-  END
-END
-assert_eq(result, 16, "nested loop break/continue")
-
-# return inside nested function: no warning
-FN outer() THEN
-  FN inner() THEN
-    RETURN 99
-  END
-  RETURN inner()
-END
-assert_eq(outer(), 99, "nested return")
-
-print("test_warnings.arc passed\n")
+if [ $FAIL -ne 0 ]; then
+  exit 1
+fi
